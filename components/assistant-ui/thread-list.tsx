@@ -25,7 +25,7 @@ export const ThreadList: FC = () => {
             {() => <ThreadListItem />}
           </ThreadListPrimitive.Items>
           <ThreadListPrimitive.LoadMore asChild>
-            <Button variant="ghost" className="mt-2 h-8 w-full text-xs">
+            <Button variant="ghost" className="cursor-pointer mt-2 h-8 w-full text-xs">
               さらに読み込む
             </Button>
           </ThreadListPrimitive.LoadMore>
@@ -43,10 +43,10 @@ const ThreadListNew: FC = () => {
       <Button
         variant="outline"
         disabled={isRunning}
-        className="aui-thread-list-new h-9 w-full justify-start gap-2 rounded-lg px-3 text-sm hover:bg-muted data-active:bg-muted"
+        className="cursor-pointer aui-thread-list-new h-10 w-full justify-start gap-2 rounded-lg px-3 text-sm hover:bg-muted data-active:bg-muted"
       >
         <PlusIcon className="size-4" />
-        New Thread
+        新しいチャット
       </Button>
     </ThreadListPrimitive.New>
   );
@@ -73,13 +73,13 @@ const ThreadListItem: FC = () => {
   const isRunning = useAuiState((s) => s.thread.isRunning);
 
   return (
-    <ThreadListItemPrimitive.Root className="aui-thread-list-item group flex h-9 items-center gap-2 rounded-lg transition-colors hover:bg-muted focus-visible:bg-muted focus-visible:outline-none data-active:bg-muted">
+    <ThreadListItemPrimitive.Root className="aui-thread-list-item group flex h-10 min-h-9 items-center gap-2 rounded-lg border-l-2 border-transparent transition-colors hover:bg-muted focus-within:bg-muted focus-within:outline-none data-active:bg-muted data-active:font-medium">
       <ThreadListItemPrimitive.Trigger
         disabled={isRunning}
-        className="aui-thread-list-item-trigger flex h-full min-w-0 flex-1 items-center px-3 text-start text-sm disabled:cursor-not-allowed disabled:opacity-60"
+        className="cursor-pointer aui-thread-list-item-trigger flex h-full min-w-0 flex-1 items-center px-3 text-start text-sm disabled:cursor-not-allowed disabled:opacity-60"
       >
         <span className="aui-thread-list-item-title min-w-0 flex-1 truncate">
-          <ThreadListItemPrimitive.Title fallback="New Chat" />
+          <ThreadListItemPrimitive.Title fallback="新しいチャット" />
         </span>
       </ThreadListItemPrimitive.Trigger>
       <ThreadListItemMore />
@@ -97,10 +97,10 @@ const ThreadListItemMore: FC = () => {
           variant="ghost"
           size="icon"
           disabled={isRunning}
-          className="aui-thread-list-item-more me-2 size-7 p-0 opacity-0 transition-opacity group-hover:opacity-100 data-[state=open]:bg-accent data-[state=open]:opacity-100 group-data-active:opacity-100"
+          className="cursor-pointer aui-thread-list-item-more me-2 size-8 p-0 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 data-[state=open]:bg-accent data-[state=open]:opacity-100 group-data-active:opacity-100"
         >
           <MoreHorizontalIcon className="size-4" />
-          <span className="sr-only">More options</span>
+          <span className="sr-only">その他の操作</span>
         </Button>
       </ThreadListItemMorePrimitive.Trigger>
       <ThreadListItemMorePrimitive.Content
@@ -114,7 +114,7 @@ const ThreadListItemMore: FC = () => {
             className="aui-thread-list-item-more-item flex cursor-pointer select-none items-center gap-2 rounded-sm px-2 py-1.5 text-sm outline-none hover:bg-accent hover:text-accent-foreground focus:bg-accent focus:text-accent-foreground data-disabled:pointer-events-none data-disabled:opacity-50"
           >
             <ArchiveIcon className="size-4" />
-            Archive
+            アーカイブ
           </ThreadListItemMorePrimitive.Item>
         </ThreadListItemPrimitive.Archive>
       </ThreadListItemMorePrimitive.Content>
