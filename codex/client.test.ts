@@ -133,6 +133,64 @@ describe("CodexAppServerClient", () => {
     ]);
   });
 
+  test("archiveThread sends thread/archive with thread id", async () => {
+    const requests: Array<{ method: string; params?: JsonValue }> = [];
+    const connection = {
+      request: async (method: string, params?: JsonValue) => {
+        requests.push({ method, params });
+        return {};
+      },
+    } as unknown as JsonRpcConnection;
+
+    const client = new CodexAppServerClient(connection, {
+      clientInfo: {
+        name: "test-client",
+        title: "Test Client",
+        version: "0.0.0",
+      },
+    });
+
+    await expect(client.archiveThread({ threadId: "thr_123" })).resolves.toEqual(
+      {},
+    );
+    expect(requests).toEqual([
+      {
+        method: "thread/archive",
+        params: { threadId: "thr_123" },
+      },
+    ]);
+  });
+
+  test("unarchiveThread sends thread/unarchive with thread id", async () => {
+    const requests: Array<{ method: string; params?: JsonValue }> = [];
+    const connection = {
+      request: async (method: string, params?: JsonValue) => {
+        requests.push({ method, params });
+        return { thread: { id: "thr_123" } };
+      },
+    } as unknown as JsonRpcConnection;
+
+    const client = new CodexAppServerClient(connection, {
+      clientInfo: {
+        name: "test-client",
+        title: "Test Client",
+        version: "0.0.0",
+      },
+    });
+
+    await expect(
+      client.unarchiveThread({ threadId: "thr_123" }),
+    ).resolves.toEqual({
+      thread: { id: "thr_123" },
+    });
+    expect(requests).toEqual([
+      {
+        method: "thread/unarchive",
+        params: { threadId: "thr_123" },
+      },
+    ]);
+  });
+
   test("interruptTurn sends turn/interrupt with thread and turn ids", async () => {
     const requests: Array<{ method: string; params?: JsonValue }> = [];
     const connection = {

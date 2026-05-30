@@ -184,6 +184,32 @@ export type ThreadTurnsListResponse = JsonObjectLike & {
 };
 
 /**
+ * `thread/archive` request params の sample client 用 subset。
+ */
+export type ThreadArchiveParams = JsonObjectLike & {
+  threadId: string;
+};
+
+/**
+ * `thread/archive` response の sample client 用 subset。
+ */
+export type ThreadArchiveResponse = JsonObjectLike;
+
+/**
+ * `thread/unarchive` request params の sample client 用 subset。
+ */
+export type ThreadUnarchiveParams = JsonObjectLike & {
+  threadId: string;
+};
+
+/**
+ * `thread/unarchive` response の sample client 用 subset。
+ */
+export type ThreadUnarchiveResponse = JsonObjectLike & {
+  thread?: JsonValue;
+};
+
+/**
  * `turn/start` request params の sample client 用 subset。
  */
 export type TurnStartParams = JsonObjectLike & {

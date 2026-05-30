@@ -28,6 +28,7 @@ import { ProcessJsonlTransport } from "../transports/process-jsonl-transport";
 import type { JsonValue } from "../rpc/types";
 import { safeStringify, type RpcMessage } from "../rpc/types";
 import type {
+  ThreadArchiveResponse,
   ThreadListParams,
   ThreadListResponse,
   ThreadReadResponse,
@@ -37,6 +38,7 @@ import type {
   ThreadStartResponse,
   ThreadTurnsListParams,
   ThreadTurnsListResponse,
+  ThreadUnarchiveResponse,
 } from "./types";
 
 /**
@@ -356,6 +358,46 @@ export class CodexWebSession {
     await this.start();
     return this.getInitializedClient().listThreadTurns({
       ...params,
+      threadId,
+    });
+  }
+
+  /**
+   * Codex thread を archive し、対象が current thread なら選択状態を解除する。
+   *
+   * @param threadId - archive する thread ID。
+   * @returns Codex App Server が返す archive result。
+   * @throws 実行中 turn がある場合、または Codex request が失敗した場合。
+   */
+  async archiveThread(threadId: string): Promise<ThreadArchiveResponse> {
+    await this.start();
+    this.assertNoActiveTurn();
+
+    const result = await this.getInitializedClient().archiveThread({
+      threadId,
+    });
+
+    if (this.threadId === threadId) {
+      this.threadId = null;
+    }
+
+    return result;
+  }
+
+  /**
+   * Codex thread を unarchive する。
+   *
+   * `thread/unarchive` は current thread の選択状態を変更しない。
+   *
+   * @param threadId - unarchive する thread ID。
+   * @returns Codex App Server が返す unarchive result。
+   * @throws 実行中 turn がある場合、または Codex request が失敗した場合。
+   */
+  async unarchiveThread(threadId: string): Promise<ThreadUnarchiveResponse> {
+    await this.start();
+    this.assertNoActiveTurn();
+
+    return this.getInitializedClient().unarchiveThread({
       threadId,
     });
   }

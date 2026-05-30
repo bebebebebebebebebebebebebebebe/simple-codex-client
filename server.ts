@@ -1,6 +1,10 @@
 import index from "./index.html";
 import { codexWebSession } from "./codex/codex-session";
 import type { ThreadResumeParams, ThreadStartParams } from "./codex/types";
+import {
+  buildThreadListParams,
+  buildThreadTurnsListParams,
+} from "./server/thread-query-params";
 
 const requestedPort = Number(Bun.env.PORT ?? 3000);
 
@@ -28,47 +32,6 @@ function jsonResponse(data: unknown, init?: ResponseInit): Response {
 
 const threadSwitchConflictMessage =
   "cannot switch thread while a turn is active";
-
-const parsePositiveIntParam = (
-  searchParams: URLSearchParams,
-  name: string,
-  fallback: number,
-): number => {
-  const value = Number(searchParams.get(name) ?? fallback);
-  return Number.isFinite(value) && value > 0 ? value : fallback;
-};
-
-const parseBooleanParam = (
-  searchParams: URLSearchParams,
-  name: string,
-): boolean | undefined => {
-  const value = searchParams.get(name);
-  if (value === null) return undefined;
-  return value === "true";
-};
-
-const parseEnumParam = <T extends string>(
-  searchParams: URLSearchParams,
-  name: string,
-  values: readonly T[],
-  fallback?: T,
-): T | undefined => {
-  const value = searchParams.get(name);
-  return values.includes(value as T) ? (value as T) : fallback;
-};
-
-const parseCsvParam = (
-  searchParams: URLSearchParams,
-  name: string,
-): string[] | undefined => {
-  const value = searchParams.get(name);
-  if (!value) return undefined;
-  const items = value
-    .split(",")
-    .map((item) => item.trim())
-    .filter(Boolean);
-  return items.length > 0 ? items : undefined;
-};
 
 /**
  * thread API の例外を HTTP response に変換する。
@@ -107,22 +70,11 @@ function startServer(port: number) {
       "/api/threads": {
         GET: async (request) => {
           const url = new URL(request.url);
-          const sourceKinds =
-            parseCsvParam(url.searchParams, "sourceKinds") ?? ["appServer"];
 
           try {
-            const result = await codexWebSession.listThreads({
-              cursor: url.searchParams.get("cursor"),
-              limit: parsePositiveIntParam(url.searchParams, "limit", 25),
-              archived: parseBooleanParam(url.searchParams, "archived"),
-              searchTerm: url.searchParams.get("searchTerm"),
-              cwd: url.searchParams.get("cwd"),
-              sortKey: parseEnumParam(url.searchParams, "sortKey", [
-                "created_at",
-                "updated_at",
-              ] as const),
-              sourceKinds,
-            });
+            const result = await codexWebSession.listThreads(
+              buildThreadListParams(url.searchParams),
+            );
 
             return jsonResponse({
               ok: true,
@@ -171,22 +123,10 @@ function startServer(port: number) {
           const url = new URL(request.url);
 
           try {
-            const result = await codexWebSession.listThreadTurns(threadId, {
-              cursor: url.searchParams.get("cursor"),
-              limit: parsePositiveIntParam(url.searchParams, "limit", 50),
-              sortDirection: parseEnumParam(
-                url.searchParams,
-                "sortDirection",
-                ["asc", "desc"],
-                "desc",
-              ),
-              itemsView: parseEnumParam(
-                url.searchParams,
-                "itemsView",
-                ["notLoaded", "summary", "full"],
-                "summary",
-              ),
-            });
+            const result = await codexWebSession.listThreadTurns(
+              threadId,
+              buildThreadTurnsListParams(url.searchParams),
+            );
 
             return jsonResponse({
               ok: true,
@@ -224,6 +164,54 @@ function startServer(port: number) {
             return jsonResponse({
               ok: true,
               thread: result.thread,
+              currentThreadId: codexWebSession.getCurrentThreadId(),
+            });
+          } catch (error) {
+            return threadApiErrorResponse(error);
+          }
+        },
+      },
+
+      "/api/threads/:threadId/archive": {
+        POST: async (request) => {
+          const threadId = request.params.threadId?.trim();
+          if (!threadId) {
+            return jsonResponse(
+              { ok: false, error: "threadId is required" },
+              { status: 400 },
+            );
+          }
+
+          try {
+            await codexWebSession.archiveThread(threadId);
+
+            return jsonResponse({
+              ok: true,
+              threadId,
+              currentThreadId: codexWebSession.getCurrentThreadId(),
+            });
+          } catch (error) {
+            return threadApiErrorResponse(error);
+          }
+        },
+      },
+
+      "/api/threads/:threadId/unarchive": {
+        POST: async (request) => {
+          const threadId = request.params.threadId?.trim();
+          if (!threadId) {
+            return jsonResponse(
+              { ok: false, error: "threadId is required" },
+              { status: 400 },
+            );
+          }
+
+          try {
+            const result = await codexWebSession.unarchiveThread(threadId);
+
+            return jsonResponse({
+              ok: true,
+              thread: result.thread ?? { id: threadId },
               currentThreadId: codexWebSession.getCurrentThreadId(),
             });
           } catch (error) {

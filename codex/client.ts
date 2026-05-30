@@ -10,6 +10,8 @@ import type {
   InitializeCapabilities,
   InitializeParams,
   InitializeResponse,
+  ThreadArchiveParams,
+  ThreadArchiveResponse,
   ThreadListParams,
   ThreadListResponse,
   ThreadReadParams,
@@ -20,6 +22,8 @@ import type {
   ThreadStartResponse,
   ThreadTurnsListParams,
   ThreadTurnsListResponse,
+  ThreadUnarchiveParams,
+  ThreadUnarchiveResponse,
   TurnInterruptParams,
   TurnInterruptResponse,
   TurnStartParams,
@@ -190,6 +194,38 @@ export class CodexAppServerClient {
   ): Promise<ThreadTurnsListResponse> {
     return this.connection.request<ThreadTurnsListResponse>(
       "thread/turns/list",
+      asJsonValue(params),
+    );
+  }
+
+  /**
+   * `thread/archive` request を送る typed wrapper。
+   *
+   * @param params - archive する thread ID。
+   * @returns archive request の result。
+   * @throws JSON-RPC request が失敗した場合。
+   */
+  async archiveThread(
+    params: ThreadArchiveParams,
+  ): Promise<ThreadArchiveResponse> {
+    return this.connection.request<ThreadArchiveResponse>(
+      "thread/archive",
+      asJsonValue(params),
+    );
+  }
+
+  /**
+   * `thread/unarchive` request を送る typed wrapper。
+   *
+   * @param params - unarchive する thread ID。
+   * @returns unarchive request の result。
+   * @throws JSON-RPC request が失敗した場合。
+   */
+  async unarchiveThread(
+    params: ThreadUnarchiveParams,
+  ): Promise<ThreadUnarchiveResponse> {
+    return this.connection.request<ThreadUnarchiveResponse>(
+      "thread/unarchive",
       asJsonValue(params),
     );
   }

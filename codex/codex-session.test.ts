@@ -14,6 +14,8 @@ type TestSessionInternals = {
     startThread?: (params: unknown) => Promise<unknown>;
     startTurn?: (params: unknown) => Promise<unknown>;
     listThreadTurns?: (params: unknown) => Promise<unknown>;
+    archiveThread?: (params: unknown) => Promise<unknown>;
+    unarchiveThread?: (params: unknown) => Promise<unknown>;
     onNotification?: (method: string, listener: unknown) => () => void;
   } | null;
   started: boolean;
@@ -197,6 +199,81 @@ describe("CodexWebSession interrupt handling", () => {
     await expect(session.resumeThread("thr_other")).rejects.toThrow(
       "cannot switch thread while a turn is active",
     );
+  });
+
+  test("archiveThread rejects while an active turn is running", async () => {
+    const session = new CodexWebSession();
+    const internals = internalsOf(session);
+
+    internals.started = true;
+    internals.client = {
+      archiveThread: async () => {
+        throw new Error("should not call archiveThread");
+      },
+    };
+    internals.activeTurn = {
+      threadId: "thr_123",
+      turnId: "turn_456",
+      interrupting: false,
+    };
+
+    await expect(session.archiveThread("thr_123")).rejects.toThrow(
+      "cannot switch thread while a turn is active",
+    );
+  });
+
+  test("archiveThread clears the current thread when archiving it", async () => {
+    const session = new CodexWebSession();
+    const calls: unknown[] = [];
+    const internals = internalsOf(session);
+
+    internals.started = true;
+    internals.threadId = "thr_current";
+    internals.client = {
+      archiveThread: async (params) => {
+        calls.push(params);
+        return {};
+      },
+    };
+
+    await expect(session.archiveThread("thr_current")).resolves.toEqual({});
+    expect(calls).toEqual([{ threadId: "thr_current" }]);
+    expect(session.getCurrentThreadId()).toBeNull();
+  });
+
+  test("archiveThread keeps the current thread when archiving another thread", async () => {
+    const session = new CodexWebSession();
+    const internals = internalsOf(session);
+
+    internals.started = true;
+    internals.threadId = "thr_current";
+    internals.client = {
+      archiveThread: async () => ({}),
+    };
+
+    await expect(session.archiveThread("thr_other")).resolves.toEqual({});
+    expect(session.getCurrentThreadId()).toBe("thr_current");
+  });
+
+  test("unarchiveThread does not change the current thread", async () => {
+    const session = new CodexWebSession();
+    const calls: unknown[] = [];
+    const internals = internalsOf(session);
+
+    internals.started = true;
+    internals.threadId = "thr_current";
+    internals.client = {
+      unarchiveThread: async (params) => {
+        calls.push(params);
+        return { thread: { id: "thr_other" } };
+      },
+    };
+
+    await expect(session.unarchiveThread("thr_other")).resolves.toEqual({
+      thread: { id: "thr_other" },
+    });
+    expect(calls).toEqual([{ threadId: "thr_other" }]);
+    expect(session.getCurrentThreadId()).toBe("thr_current");
   });
 
   test("interruptCurrentTurn returns no-active-turn without starting a client", async () => {

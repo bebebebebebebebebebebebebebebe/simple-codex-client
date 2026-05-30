@@ -1,10 +1,12 @@
 import {
   AssistantRuntimeProvider,
   useLocalRuntime,
+  useRemoteThreadListRuntime,
   type ChatModelAdapter,
 } from "@assistant-ui/react";
 import { Thread } from "@/components/assistant-ui/thread";
 import { Sidebar } from "@/components/chat/Sidebar";
+import { codexRemoteThreadListAdapter } from "@/frontend/codex-remote-thread-list-adapter";
 import { parseCodexSseChunk } from "@/frontend/codex-sse-parser";
 import { applyCodexUiEvent } from "@/frontend/codex-turn-reducer";
 import { createInitialCodexTurnState } from "@/frontend/codex-turn-state";
@@ -18,7 +20,7 @@ import {
   createRoute,
   createRouter,
 } from "@tanstack/react-router";
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useState } from "react";
 
 const demoModel: ChatModelAdapter = {
   async *run({ messages, abortSignal }) {
@@ -37,15 +39,8 @@ const demoModel: ChatModelAdapter = {
   },
 };
 
-type CreateCodexModelOptions = {
-  getCurrentThreadId: () => string | null;
-  setCurrentThreadId: (threadId: string) => void;
-};
-
-const createCodexModel = (
-  options: CreateCodexModelOptions,
-): ChatModelAdapter => ({
-  async *run({ messages, abortSignal }) {
+const codexModel: ChatModelAdapter = {
+  async *run({ messages, abortSignal, unstable_threadId }) {
     const lastMessage = messages.at(-1);
     const textPart = lastMessage?.content.find((part) => part.type === "text");
     const input = textPart?.type === "text" ? textPart.text : "";
@@ -74,7 +69,7 @@ const createCodexModel = (
         },
         body: JSON.stringify({
           message: input,
-          threadId: options.getCurrentThreadId(),
+          threadId: unstable_threadId ?? null,
         }),
         signal: abortSignal,
       });
@@ -108,9 +103,6 @@ const createCodexModel = (
             buffer = parsed.buffer;
 
             for (const payload of parsed.events) {
-              if (payload.type === "turn.started" && payload.threadId) {
-                options.setCurrentThreadId(payload.threadId);
-              }
               state = applyCodexUiEvent(state, payload);
               yield toAssistantRunResult(state);
 
@@ -132,9 +124,6 @@ const createCodexModel = (
         buffer = parsed.buffer;
 
         for (const payload of parsed.events) {
-          if (payload.type === "turn.started" && payload.threadId) {
-            options.setCurrentThreadId(payload.threadId);
-          }
           state = applyCodexUiEvent(state, payload);
           yield toAssistantRunResult(state);
 
@@ -154,26 +143,13 @@ const createCodexModel = (
       abortSignal.removeEventListener("abort", onAbort);
     }
   },
-});
+};
 
 function ChatRoute() {
-  const [_currentThreadId, setCurrentThreadIdState] = useState<string | null>(
-    null,
-  );
-  const currentThreadIdRef = useRef<string | null>(null);
-  const setCurrentThreadId = useCallback((threadId: string) => {
-    currentThreadIdRef.current = threadId;
-    setCurrentThreadIdState(threadId);
-  }, []);
-  const codexModel = useMemo(
-    () =>
-      createCodexModel({
-        getCurrentThreadId: () => currentThreadIdRef.current,
-        setCurrentThreadId,
-      }),
-    [setCurrentThreadId],
-  );
-  const runtime = useLocalRuntime(codexModel);
+  const runtime = useRemoteThreadListRuntime({
+    runtimeHook: () => useLocalRuntime(codexModel),
+    adapter: codexRemoteThreadListAdapter,
+  });
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const toggleSidebar = useCallback(() => setSidebarOpen((v) => !v), []);
 

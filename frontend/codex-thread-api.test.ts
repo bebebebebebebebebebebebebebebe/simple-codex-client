@@ -1,10 +1,12 @@
 import { describe, expect, spyOn, test } from "bun:test";
 import {
+  archiveCodexThread,
   listCodexThreadTurns,
   listCodexThreads,
   readCodexThread,
   resumeCodexThread,
   startCodexThread,
+  unarchiveCodexThread,
 } from "./codex-thread-api";
 
 describe("codex thread API client", () => {
@@ -13,7 +15,7 @@ describe("codex thread API client", () => {
       new Response(
         JSON.stringify({
           ok: true,
-          data: [],
+          data: [{ id: "thr_1" }, { name: "missing id" }],
           nextCursor: null,
           currentThreadId: "thr_current",
         }),
@@ -31,11 +33,30 @@ describe("codex thread API client", () => {
       }),
     ).resolves.toMatchObject({
       ok: true,
+      data: [{ id: "thr_1" }],
       currentThreadId: "thr_current",
     });
 
     expect(fetchSpy).toHaveBeenCalledWith(
       "/api/threads?limit=10&archived=false&searchTerm=hello&sortKey=updated_at&sourceKinds=appServer%2Ccli",
+    );
+    fetchSpy.mockRestore();
+  });
+
+  test("throws when a started thread response has no id", async () => {
+    const fetchSpy = spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          ok: true,
+          thread: { name: "missing id" },
+          currentThreadId: null,
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      ),
+    );
+
+    await expect(startCodexThread()).rejects.toThrow(
+      "Codex thread response did not include thread.id",
     );
     fetchSpy.mockRestore();
   });
@@ -134,6 +155,54 @@ describe("codex thread API client", () => {
     ).resolves.toMatchObject({ ok: true, data: [] });
     expect(fetchSpy).toHaveBeenCalledWith(
       "/api/threads/thr%3A1/turns?limit=5&sortDirection=asc&itemsView=full",
+    );
+    fetchSpy.mockRestore();
+  });
+
+  test("archives a thread through an encoded endpoint", async () => {
+    const fetchSpy = spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          ok: true,
+          threadId: "thr:1",
+          currentThreadId: null,
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      ),
+    );
+
+    await expect(archiveCodexThread("thr:1")).resolves.toEqual({
+      ok: true,
+      threadId: "thr:1",
+      currentThreadId: null,
+    });
+    expect(fetchSpy).toHaveBeenCalledWith(
+      "/api/threads/thr%3A1/archive",
+      expect.objectContaining({ method: "POST" }),
+    );
+    fetchSpy.mockRestore();
+  });
+
+  test("unarchives a thread through an encoded endpoint", async () => {
+    const fetchSpy = spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          ok: true,
+          thread: { id: "thr:1" },
+          currentThreadId: null,
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      ),
+    );
+
+    await expect(unarchiveCodexThread("thr:1")).resolves.toEqual({
+      ok: true,
+      thread: { id: "thr:1" },
+      currentThreadId: null,
+    });
+    expect(fetchSpy).toHaveBeenCalledWith(
+      "/api/threads/thr%3A1/unarchive",
+      expect.objectContaining({ method: "POST" }),
     );
     fetchSpy.mockRestore();
   });

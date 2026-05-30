@@ -8,17 +8,35 @@ export type CodexThreadListParams = {
   sourceKinds?: string[];
 };
 
+export type CodexThreadSummary = {
+  id: string;
+  name?: string | null;
+  preview?: string | null;
+  archived?: boolean | null;
+  ephemeral?: boolean | null;
+  modelProvider?: string | null;
+  createdAt?: number | string | null;
+  updatedAt?: number | string | null;
+  status?: unknown;
+};
+
 export type CodexThreadListResponse = {
   ok: true;
-  data: unknown[];
+  data: CodexThreadSummary[];
   nextCursor: string | null;
   currentThreadId: string | null;
 };
 
 export type CodexThreadResponse = {
   ok: true;
-  thread: unknown;
+  thread: CodexThreadSummary;
   currentThreadId?: string | null;
+};
+
+export type CodexThreadArchiveResponse = {
+  ok: true;
+  threadId: string;
+  currentThreadId: string | null;
 };
 
 export type CodexThreadTurnsListParams = {
@@ -56,6 +74,29 @@ const readJsonOrThrow = async <T>(response: Response): Promise<T> => {
   return body as T;
 };
 
+const isRecord = (value: unknown): value is Record<string, unknown> => {
+  return typeof value === "object" && value !== null;
+};
+
+const toCodexThreadSummary = (value: unknown): CodexThreadSummary | null => {
+  if (!isRecord(value) || typeof value.id !== "string" || !value.id) {
+    return null;
+  }
+
+  return {
+    ...value,
+    id: value.id,
+  } as CodexThreadSummary;
+};
+
+const requireCodexThreadSummary = (value: unknown): CodexThreadSummary => {
+  const thread = toCodexThreadSummary(value);
+  if (!thread) {
+    throw new Error("Codex thread response did not include thread.id");
+  }
+  return thread;
+};
+
 /**
  * Codex thread 一覧を backend API から取得する。
  *
@@ -82,7 +123,19 @@ export async function listCodexThreads(
 
   const suffix = search.toString();
   const response = await fetch(`/api/threads${suffix ? `?${suffix}` : ""}`);
-  return readJsonOrThrow<CodexThreadListResponse>(response);
+  const result = await readJsonOrThrow<{
+    ok: true;
+    data: unknown[];
+    nextCursor: string | null;
+    currentThreadId: string | null;
+  }>(response);
+
+  return {
+    ...result,
+    data: result.data
+      .map((thread) => toCodexThreadSummary(thread))
+      .filter((thread): thread is CodexThreadSummary => thread !== null),
+  };
 }
 
 /**
@@ -101,7 +154,16 @@ export async function startCodexThread(
     body: JSON.stringify(body),
   });
 
-  return readJsonOrThrow<CodexThreadResponse>(response);
+  const result = await readJsonOrThrow<{
+    ok: true;
+    thread: unknown;
+    currentThreadId?: string | null;
+  }>(response);
+
+  return {
+    ...result,
+    thread: requireCodexThreadSummary(result.thread),
+  };
 }
 
 /**
@@ -124,7 +186,16 @@ export async function readCodexThread(
     `/api/threads/${encodeURIComponent(threadId)}${suffix ? `?${suffix}` : ""}`,
   );
 
-  return readJsonOrThrow<CodexThreadResponse>(response);
+  const result = await readJsonOrThrow<{
+    ok: true;
+    thread: unknown;
+    currentThreadId?: string | null;
+  }>(response);
+
+  return {
+    ...result,
+    thread: requireCodexThreadSummary(result.thread),
+  };
 }
 
 /**
@@ -148,7 +219,61 @@ export async function resumeCodexThread(
     },
   );
 
-  return readJsonOrThrow<CodexThreadResponse>(response);
+  const result = await readJsonOrThrow<{
+    ok: true;
+    thread: unknown;
+    currentThreadId?: string | null;
+  }>(response);
+
+  return {
+    ...result,
+    thread: requireCodexThreadSummary(result.thread),
+  };
+}
+
+/**
+ * Codex thread を archive する。
+ *
+ * @param threadId - archive する thread ID。
+ * @returns archive 後の current thread ID。
+ * @throws backend API が失敗した場合。
+ */
+export async function archiveCodexThread(
+  threadId: string,
+): Promise<CodexThreadArchiveResponse> {
+  const response = await fetch(
+    `/api/threads/${encodeURIComponent(threadId)}/archive`,
+    { method: "POST" },
+  );
+
+  return readJsonOrThrow<CodexThreadArchiveResponse>(response);
+}
+
+/**
+ * Codex thread を unarchive する。
+ *
+ * @param threadId - unarchive する thread ID。
+ * @returns 復元された thread payload。
+ * @throws backend API が失敗した場合。
+ */
+export async function unarchiveCodexThread(
+  threadId: string,
+): Promise<CodexThreadResponse> {
+  const response = await fetch(
+    `/api/threads/${encodeURIComponent(threadId)}/unarchive`,
+    { method: "POST" },
+  );
+
+  const result = await readJsonOrThrow<{
+    ok: true;
+    thread: unknown;
+    currentThreadId?: string | null;
+  }>(response);
+
+  return {
+    ...result,
+    thread: requireCodexThreadSummary(result.thread),
+  };
 }
 
 /**
