@@ -155,10 +155,10 @@ function ChatRoute() {
 
   return (
     <AssistantRuntimeProvider runtime={runtime}>
-      <main className="flex min-h-0 flex-1 overflow-hidden">
+      <main className="flex h-full min-h-0 min-w-0 flex-1 overflow-hidden">
         <Sidebar isOpen={sidebarOpen} onToggle={toggleSidebar} />
         <section
-          className="flex-1 h-[calc(100vh-4em)] min-h-0 overflow-hidden rounded-lg border bg-background text-foreground shadow-sm"
+          className="h-full min-h-0 min-w-0 flex-1 overflow-hidden rounded-lg border bg-background text-foreground shadow-sm"
           aria-label="Assistant chat"
         >
           <Thread />
@@ -170,8 +170,8 @@ function ChatRoute() {
 
 function RootLayout() {
   return (
-    <div className="grid min-h-screen grid-rows-[auto_1fr] bg-background text-foreground">
-      <header className="flex gap-3 border-b bg-background/95 px-4 py-4 backdrop-blur supports-[backdrop-filter]:bg-background/60 sm:flex-row sm:items-center justify-between sm:px-6">
+    <div className="grid h-dvh min-h-0 w-full grid-rows-[auto_minmax(0,1fr)] overflow-hidden bg-background text-foreground">
+      <header className="flex shrink-0 gap-3 border-b bg-background/95 px-4 py-4 backdrop-blur supports-[backdrop-filter]:bg-background/60 sm:flex-row sm:items-center justify-between sm:px-6">
         <div>
           <h1 className="text-lg font-semibold tracking-tight">
             Simple Codex Client

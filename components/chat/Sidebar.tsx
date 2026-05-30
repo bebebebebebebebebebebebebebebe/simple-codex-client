@@ -13,11 +13,11 @@ export const Sidebar = memo(function Sidebar({ isOpen, onToggle }: SidebarProps)
   return (
     <aside
       className={cn(
-        "flex flex-col border-r bg-background transition-all duration-300 overflow-hidden flex-shrink-0",
+        "flex h-full min-h-0 flex-col overflow-hidden border-r bg-background transition-all duration-300 flex-shrink-0",
         isOpen ? "w-64" : "w-10",
       )}
     >
-      <div className="flex h-10 items-center border-b px-1.5">
+      <div className="flex h-10 shrink-0 items-center border-b px-1.5">
         {isOpen && (
           <span className="flex-1 truncate px-1.5 text-sm font-semibold text-foreground">
             チャット履歴
@@ -38,7 +38,7 @@ export const Sidebar = memo(function Sidebar({ isOpen, onToggle }: SidebarProps)
         </Button>
       </div>
       {isOpen && (
-        <div className="flex-1 overflow-y-auto p-2">
+        <div className="min-h-0 flex-1 overflow-hidden p-2">
           <ThreadList />
         </div>
       )}

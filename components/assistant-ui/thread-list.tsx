@@ -12,21 +12,25 @@ import type { FC } from "react";
 
 export const ThreadList: FC = () => {
   return (
-    <ThreadListPrimitive.Root className="aui-root aui-thread-list-root flex flex-col gap-1">
-      <ThreadListNew />
-      <AuiIf condition={(s) => s.threads.isLoading}>
-        <ThreadListSkeleton />
-      </AuiIf>
-      <AuiIf condition={(s) => !s.threads.isLoading}>
-        <ThreadListPrimitive.Items>
-          {() => <ThreadListItem />}
-        </ThreadListPrimitive.Items>
-        <ThreadListPrimitive.LoadMore asChild>
-          <Button variant="ghost" className="mt-2 h-8 w-full text-xs">
-            さらに読み込む
-          </Button>
-        </ThreadListPrimitive.LoadMore>
-      </AuiIf>
+    <ThreadListPrimitive.Root className="aui-root aui-thread-list-root flex h-full min-h-0 flex-col">
+      <div className="shrink-0 pb-2">
+        <ThreadListNew />
+      </div>
+      <div className="aui-thread-list-scroll flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto pr-1">
+        <AuiIf condition={(s) => s.threads.isLoading}>
+          <ThreadListSkeleton />
+        </AuiIf>
+        <AuiIf condition={(s) => !s.threads.isLoading}>
+          <ThreadListPrimitive.Items>
+            {() => <ThreadListItem />}
+          </ThreadListPrimitive.Items>
+          <ThreadListPrimitive.LoadMore asChild>
+            <Button variant="ghost" className="mt-2 h-8 w-full text-xs">
+              さらに読み込む
+            </Button>
+          </ThreadListPrimitive.LoadMore>
+        </AuiIf>
+      </div>
     </ThreadListPrimitive.Root>
   );
 };
@@ -39,7 +43,7 @@ const ThreadListNew: FC = () => {
       <Button
         variant="outline"
         disabled={isRunning}
-        className="aui-thread-list-new h-9 justify-start gap-2 rounded-lg px-3 text-sm hover:bg-muted data-active:bg-muted"
+        className="aui-thread-list-new h-9 w-full justify-start gap-2 rounded-lg px-3 text-sm hover:bg-muted data-active:bg-muted"
       >
         <PlusIcon className="size-4" />
         New Thread
