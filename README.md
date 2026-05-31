@@ -4,6 +4,8 @@ Bun で動く Codex App Server / JSON-RPC JSONL 検証クライアントです�
 
 `codex app-server` を子プロセスとして起動し、stdio JSONL で JSON-RPC message を送受信します。起動時に `initialize` request と `initialized` notification は自動で送信されるため、標準入力からは初期化後の request / notification を 1 行 JSON として手入力できます。
 
+Last reviewed: 2026-05-31
+
 ## できること
 
 - `codex app-server` に対して JSON-RPC request / notification を手入力で送る
@@ -13,6 +15,11 @@ Bun で動く Codex App Server / JSON-RPC JSONL 検証クライアントです�
 - assistant-ui ベースの Web UI から Codex へメッセージを送り、SSE で `CodexUiEvent` stream を受け取る
 - Codex notification を `reasoning` / `tool-call` / `text` の assistant-ui message parts に変換して表示する
 - tool 実行ログ、plan 更新、diff 更新を Chain of Thought 領域にまとめて表示する
+- Composer の停止操作を backend の `/api/turns/current/interrupt` と Codex App Server の `turn/interrupt` に接続する
+- Web UI に approval card を表示し、利用可能な decision を `/api/approvals/:approvalRequestId` 経由で送信する
+- Codex thread metadata を assistant-ui の `useRemoteThreadListRuntime` に接続する
+- 左サイドバーで thread 一覧、新規作成、切替、archive、追加読み込みを操作する
+- `/api/threads` 系 API で thread 一覧、読取、resume、turn 履歴取得、archive、unarchive を試す
 - ローカルの mock server で JSON-RPC の最小入出力を試す
 
 ## ファイル構成
@@ -26,10 +33,10 @@ Bun で動く Codex App Server / JSON-RPC JSONL 検証クライアントです�
 - `codex/codex-session.ts`: Web UI から使う Codex thread / turn の session 層。通知を購読し、`CodexUiEvent` として順次返す
 - `cli/`: 標準入力から JSON-RPC message を送る manual input runtime
 - `mock/`: mock server、mock 用 schema、JSONL 入力例
-- `server.ts`: Web UI と `/api/health`、SSE で応答する `/api/chat`、API 404 fallback を提供する Bun server
-- `frontend/`: SSE parser、turn 表示 state、reducer、assistant-ui parts への projection
+- `server.ts`: Web UI、SSE で応答する `/api/chat`、interrupt、approval、threads REST API、API 404 fallback を提供する Bun server
+- `frontend/`: SSE parser、turn 表示 state、reducer、assistant-ui parts への projection、threads API helper、RemoteThreadList adapter
 - `frontend.tsx`, `App.tsx`: assistant-ui ベースの Web UI entrypoint と chat UI
-- `components/assistant-ui/`: `reasoning` と `tool-call` を `GroupedParts` で Chain of Thought 領域にまとめる UI
+- `components/assistant-ui/`: `reasoning` と `tool-call` を `GroupedParts` で Chain of Thought 領域にまとめる UI、thread list、approval card
 
 ## 構成図
 
@@ -51,7 +58,11 @@ flowchart TD
         CliEntry --> Approval[approval handlers]
 
         WebApp -->|POST /api/chat| ApiServer[server.ts]
+        WebApp -->|threads REST API| ApiServer
+        WebApp -->|POST interrupt / approval| ApiServer
         ApiServer -->|runTurn| WebSession[CodexWebSession]
+        ApiServer -->|thread operations| WebSession
+        ApiServer -->|interrupt / approval decision| WebSession
         WebSession --> Normalizer[notification-normalizer.ts]
         Normalizer -->|CodexUiEvent| ApiServer
         ApiServer -->|SSE CodexUiEvent| WebApp
@@ -98,7 +109,7 @@ sequenceDiagram
     Manual-->>User: [manual request result]
 ```
 
-Web UI のチャットでは、`CodexWebSession` が Codex の turn / item notification を `CodexUiEvent` に正規化し、`server.ts` がそのまま SSE でブラウザへ送ります。`App.tsx` は SSE を parse して `CodexTurnState` reducer に反映し、assistant-ui の `reasoning` / `tool-call` / `text` parts に変換します。
+Web UI のチャットでは、`CodexWebSession` が Codex の turn / item notification を `CodexUiEvent` に正規化し、`server.ts` がそのまま SSE でブラウザへ送ります。`App.tsx` は SSE を parse して `CodexTurnState` reducer に反映し、assistant-ui の `reasoning` / `tool-call` / `text` parts に変換します。`/api/chat` は `{ message, threadId? }` を受け取り、選択中の既存 thread があれば `thread/resume` 後に `turn/start` します。
 
 ```mermaid
 sequenceDiagram
@@ -113,15 +124,19 @@ sequenceDiagram
     participant Codex as codex app-server
 
     User->>App: メッセージを送信
-    App->>Server: POST /api/chat
-    Server->>Session: runTurn(message)
-    opt 初回 turn
+    App->>Server: POST /api/chat { message, threadId? }
+    Server->>Session: runTurn(message, threadId?)
+    alt threadId が未指定で current thread もない
         Session->>Client: startThread()
         Client->>Conn: thread/start request
         Conn->>Codex: JSONL request
         Codex-->>Conn: thread id
         Conn-->>Client: thread result
         Client-->>Session: thread id
+    else 指定 threadId が current thread と異なる
+        Session->>Client: resumeThread(threadId)
+        Client->>Conn: thread/resume request
+        Conn->>Codex: JSONL request
     end
     Session->>Client: startTurn(threadId, input)
     Client->>Conn: turn/start request
@@ -150,6 +165,49 @@ sequenceDiagram
         Server-->>App: SSE turn.completed
     end
     Note over Session: 終了時に通知購読を解除し queue を close
+```
+
+Composer の停止操作はブラウザ側の stream 読取停止だけでは終わりません。別 request で Codex App Server の実行中 turn に interrupt を要求し、最終的に `status: "interrupted"` を UI へ反映します。
+
+```mermaid
+sequenceDiagram
+    actor User as ブラウザユーザー
+    participant App as App.tsx
+    participant Server as server.ts
+    participant Session as CodexWebSession
+    participant Client as CodexAppServerClient
+    participant Codex as codex app-server
+
+    User->>App: AIの作業を中断
+    App->>Server: POST /api/turns/current/interrupt
+    App--xServer: /api/chat fetch を abort
+    Server->>Session: interruptCurrentTurn()
+    Session->>Client: interruptTurn({ threadId, turnId })
+    Client->>Codex: turn/interrupt
+    Codex-->>Client: {}
+    Codex-->>Session: turn/completed status=interrupted
+    Session-->>App: SSE turn.completed または cancelled message status
+    App-->>User: 中断
+```
+
+左サイドバーは `useRemoteThreadListRuntime` と Codex thread API を接続します。adapter は thread metadata を管理し、message 本文の履歴復元は担当しません。
+
+```mermaid
+flowchart LR
+    Sidebar[ThreadList UI]
+    Runtime[useRemoteThreadListRuntime]
+    Adapter[Codex RemoteThreadListAdapter]
+    Api[server.ts threads REST API]
+    Session[CodexWebSession]
+    Client[CodexAppServerClient]
+    Codex[codex app-server]
+
+    Sidebar --> Runtime
+    Runtime --> Adapter
+    Adapter --> Api
+    Api --> Session
+    Session --> Client
+    Client -->|thread/list, start, read, resume, turns/list, archive, unarchive| Codex
 ```
 
 主な SSE event は次のような形です。`event:` 名と `data.type` は同じ値になります。
@@ -200,6 +258,17 @@ Web UI は最後のユーザーメッセージを `/api/chat` に POST します
 
 SSE では `turn.started`、`message.delta`、`reasoning.delta`、`reasoning.part`、`plan.updated`、`tool.started`、`tool.output.delta`、`tool.completed`、`diff.updated`、`turn.completed`、`error` などが流れます。ブラウザ側は `event:` 行ではなく `data:` JSON の `type` を source of truth として扱います。
 
+左サイドバーでは次の thread 操作を試せます。
+
+- `新しいチャット`: Codex thread を作成して選択する
+- 履歴 item: 既存 thread を選択し、次の送信時にその thread を resume する
+- `アーカイブ`: thread を通常一覧から外す
+- `さらに読み込む`: `nextCursor` がある場合に追加の thread metadata を取得する
+
+実行中 turn がある間は、thread 切替と archive を UI と backend の両方で抑止します。Composer の `AIの作業を中断` は、表示 stream を止めるだけでなく Codex App Server の `turn/interrupt` を要求します。
+
+Codex App Server が command execution や file change の approval を要求した場合、Web UI は approval card を表示します。ユーザーが選択した利用可能 decision は `/api/approvals/:approvalRequestId` へ送信され、pending approval を解決します。CLI entrypoint は引き続き安全側デフォルトとして `decline` を返します。
+
 API server だけを起動する場合は次を使います。
 
 ```bash
@@ -225,6 +294,26 @@ bun run webui -- --host 127.0.0.1 --port 5173
 ```
 
 確認後は両方の process を停止してください。
+
+### Backend API
+
+Web UI が使う REST API は次のとおりです。
+
+| Method | Path | 用途 |
+| --- | --- | --- |
+| `GET` | `/api/health` | API server の疎通確認 |
+| `POST` | `/api/chat` | `{ message, threadId? }` を受け取り、Codex UI event を SSE で返す |
+| `POST` | `/api/turns/current/interrupt` | 実行中 turn に `turn/interrupt` を要求する |
+| `POST` | `/api/approvals/:approvalRequestId` | pending approval に decision を送る |
+| `GET` | `/api/threads` | thread metadata 一覧を取得する |
+| `POST` | `/api/threads` | 新規 thread を作成する |
+| `GET` | `/api/threads/:threadId` | 保存済み thread を読み取る |
+| `POST` | `/api/threads/:threadId/resume` | 既存 thread を resume する |
+| `GET` | `/api/threads/:threadId/turns` | thread の raw turn 履歴を取得する |
+| `POST` | `/api/threads/:threadId/archive` | thread を archive する |
+| `POST` | `/api/threads/:threadId/unarchive` | archived thread を復元する |
+
+通常の thread 一覧では `sourceKinds=appServer,vscode` を使います。CLI 履歴はデフォルト一覧へ混ぜません。
 
 ### Codex App Server に接続する
 
@@ -343,12 +432,25 @@ bun run build
 - server initiated request は `onRequest()` で handler 登録し、Codex approval request は `codex/approvals.ts` で扱います
 - approval request のデフォルト handler は command execution / file change のどちらも `decline` を返します
 - Web UI では `App.tsx` の chat adapter が `/api/chat` に POST し、SSE の `CodexUiEvent` を `CodexTurnState` reducer に反映します
+- `/api/chat` は optional `threadId` を受け取り、指定 thread が current thread と異なる場合は `thread/resume` 後に `turn/start` します
+- `App.tsx` は assistant-ui の `unstable_threadId` を Codex thread id として `/api/chat` へ渡します
+- Composer の cancel は `/api/chat` fetch の abort と `/api/turns/current/interrupt` を分離し、interrupt request 自体は元の abort signal でキャンセルしません
+- `/api/chat` の request abort と stream cancel でも best-effort interrupt を試みます
+- interrupt 後に SSE を読めない場合でも、cancelled message status を使って RunStatusBar と approval card の表示を中断状態へ補正します
+- Web UI の approval request は `ApprovalController` が pending 管理し、`/api/approvals/:approvalRequestId` の decision で解決します
+- `useRemoteThreadListRuntime` と `codexRemoteThreadListAdapter` は thread metadata の一覧、作成、読取、archive、unarchive を担当します
 - `frontend/to-assistant-parts.ts` は reducer 済み state を assistant-ui の `reasoning`、`tool-call`、`text` parts と message status に変換します
 - `item/completed` は tool item の確定状態として扱い、途中の output delta よりも最終的な `status`、`result`、`error`、`exitCode`、`durationMs` を優先します
 - `item/agentMessage/delta` の payload だけでは `commentary` / `final_answer` の判定が足りないため、`codex/codex-session.ts` で `item/started` 由来の phase を `itemId` ごとに追跡します
 - commentary は assistant-ui の Chain of Thought 領域に入れるため `reasoning` part として投影し、tool-call より前に安定して表示します
 - `server.ts` は `/api/chat` の validation、SSE encoding、stream close、API 404 fallback を担当します
-- `CodexWebSession` は初回 turn で thread を作成し、以後は同じ thread を再利用します。turn 終了時は通知購読を解除し、内部 queue を close します
+- `CodexWebSession` は singleton の current thread を保持します。`threadId` が指定されれば必要に応じて resume し、未指定で current thread がなければ新規 thread を作成します。turn 終了時は通知購読を解除し、内部 queue を close します
+
+## 実装済みマイルストーン
+
+- Milestone 4: Composer cancel を backend の interrupt API と Codex App Server の `turn/interrupt` に接続しました。
+- Milestone 5: thread 一覧、読取、作成、resume、turn 履歴取得の REST API 基盤を追加しました。
+- Milestone 6: assistant-ui の `useRemoteThreadListRuntime` を Codex thread metadata と接続し、サイドバーで一覧、作成、切替、archive、追加読み込みを操作できるようにしました。
 
 ## 注意点
 
@@ -356,8 +458,12 @@ bun run build
 - Web UI 経路でも Codex RPC message、stderr、process exit は診断用に stderr へ出力されます
 - `bun run webui` の Vite proxy は `/api` を `http://localhost:3000` に転送します。API server を別 port で起動する場合は `vite.config.ts` の proxy target も合わせて変更してください
 - `codex/types.ts` は sample client 用の最小型です。Codex App Server の完全な version-specific schema ではありません
-- Approval UI と `/api/approval` は未実装です。approval request は既存の server-side handler によりデフォルトで `decline` されます
-- turn 履歴復元 endpoint は未実装です。現在の Web UI 表示は `/api/chat` のリアルタイム SSE stream を対象にしています
+- Web UI の approval card と decision API は実装済みです。CLI entrypoint の approval request は安全側デフォルトとして `decline` されます
+- `GET /api/threads/:threadId/turns` で raw turn 履歴は取得できますが、assistant-ui message 本文への履歴復元は未対応です
+- `codexRemoteThreadListAdapter` は thread metadata だけを管理します。既存 thread を選択すると次の turn は同じ Codex thread に追加されますが、過去 message 本文は UI に復元されません
+- `codexWebSession` は単一ユーザー、単一 current thread 前提の singleton です。複数ユーザーで共有する本番構成には適していません
+- thread の完全削除は未対応です。Web UI は archive のみを正式操作として提供します
+- 次段階では `unstable_Provider` と thread-scoped history adapter、browser session ごとの session 分離、`thread/status/changed` の同期を検討してください
 - 実 Codex が `reasoning.delta`、`plan.updated`、`diff.updated` を毎回 emit するとは限りません。emit されない場合でも final answer 表示は継続します
 - `.playwright-mcp` はローカルの手動 E2E 成果物置き場として `.gitignore` されています
 - 完全な型が必要な場合は、利用する Codex CLI の version で次を生成してください
@@ -368,3 +474,8 @@ codex app-server generate-ts --out ./schemas/codex-app-server
 
 - mock server は JSON-RPC の最小検証用です。実際の Codex App Server の method、params、response とは一致しません
 - `id` のない message は notification なので response は返りません
+
+## 参考リンク
+
+- [Codex App Server](https://developers.openai.com/codex/app-server)
+- [assistant-ui Threads](https://www.assistant-ui.com/docs/runtimes/concepts/threads)
