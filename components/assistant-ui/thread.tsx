@@ -33,6 +33,7 @@ import {
   resolveRunStatusForMessage,
 } from "@/frontend/message-cancel-overrides";
 import type { RunStatusViewModel } from "@/frontend/derive-run-status";
+import { useCodexThreadHistoryPagination } from "@/frontend/codex-thread-history-adapter";
 import type { ApprovalState } from "@/frontend/codex-turn-state";
 import { cn } from "@/lib/utils";
 import {
@@ -61,7 +62,7 @@ import {
   RefreshCwIcon,
   SquareIcon,
 } from "lucide-react";
-import type { FC } from "react";
+import { useRef, type FC } from "react";
 
 export const Thread: FC = () => {
   return (
@@ -83,6 +84,8 @@ export const Thread: FC = () => {
             <ThreadWelcome />
           </AuiIf>
 
+          <ThreadHistoryLoadMore />
+
           <div
             data-slot="aui_message-group"
             className="mb-28 flex flex-col gap-y-8 empty:hidden"
@@ -99,6 +102,60 @@ export const Thread: FC = () => {
         </div>
       </ThreadPrimitive.Viewport>
     </ThreadPrimitive.Root>
+  );
+};
+
+const ThreadHistoryLoadMore: FC = () => {
+  const { error, hasOlder, isLoadingOlder, loadOlder, retry } =
+    useCodexThreadHistoryPagination();
+  const isRunning = useAuiState((state) => state.thread.isRunning);
+  const buttonRef = useRef<HTMLButtonElement>(null);
+
+  if (!hasOlder && !error) return null;
+
+  const handleLoadOlder = async () => {
+    const viewport = buttonRef.current?.closest<HTMLElement>(
+      '[data-slot="aui_thread-viewport"]',
+    );
+    const previousScrollHeight = viewport?.scrollHeight ?? 0;
+    const previousScrollTop = viewport?.scrollTop ?? 0;
+    const loaded = await (error ? retry() : loadOlder());
+
+    if (!loaded || !viewport) return;
+
+    // prepend 後も読んでいた message が同じ位置に残るよう高さ差を補正する。
+    requestAnimationFrame(() => {
+      viewport.scrollTop =
+        previousScrollTop + viewport.scrollHeight - previousScrollHeight;
+    });
+  };
+
+  return (
+    <div className="mb-4 flex flex-col items-center gap-2">
+      <Button
+        ref={buttonRef}
+        type="button"
+        variant="ghost"
+        size="sm"
+        disabled={isRunning || isLoadingOlder}
+        onClick={() => void handleLoadOlder()}
+        className="cursor-pointer text-xs disabled:cursor-not-allowed"
+      >
+        <RefreshCwIcon
+          className={cn("size-3.5", isLoadingOlder && "animate-spin")}
+        />
+        {isLoadingOlder
+          ? "過去の履歴を読み込み中"
+          : error
+            ? "過去の履歴を再読み込み"
+            : "過去の履歴をさらに読み込む"}
+      </Button>
+      {error && (
+        <p role="alert" className="text-center text-xs text-destructive">
+          過去の履歴を取得できませんでした: {error}
+        </p>
+      )}
+    </div>
   );
 };
 

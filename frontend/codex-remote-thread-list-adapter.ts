@@ -10,6 +10,7 @@ import {
   startCodexThread,
   unarchiveCodexThread,
 } from "./codex-thread-api";
+import { CodexThreadHistoryProvider } from "./codex-thread-history-adapter";
 import { toRemoteThreadMetadata } from "./codex-remote-thread-mapper";
 
 const getFirstUserText = (messages: readonly ThreadMessage[]): string => {
@@ -24,9 +25,11 @@ const getFirstUserText = (messages: readonly ThreadMessage[]): string => {
 /**
  * Codex App Server の thread API を assistant-ui RemoteThreadListRuntime へ接続する adapter。
  *
- * message 本文の履歴復元は扱わず、thread metadata の一覧・作成・取得・archive のみを担当する。
+ * thread metadata の一覧・作成・取得・archive と、thread-scoped 履歴 provider の注入を担当する。
  */
 export const codexRemoteThreadListAdapter: RemoteThreadListAdapter = {
+  unstable_Provider: CodexThreadHistoryProvider,
+
   async list(params) {
     const result = await listCodexThreads({
       cursor: params?.after,

@@ -159,6 +159,33 @@ describe("codex thread API client", () => {
     fetchSpy.mockRestore();
   });
 
+  test("lists older thread turns with a cursor", async () => {
+    const fetchSpy = spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          ok: true,
+          data: [],
+          nextCursor: null,
+          backwardsCursor: null,
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      ),
+    );
+
+    await expect(
+      listCodexThreadTurns("thr:1", {
+        cursor: "cursor_1",
+        limit: 50,
+        sortDirection: "desc",
+        itemsView: "full",
+      }),
+    ).resolves.toMatchObject({ ok: true, data: [] });
+    expect(fetchSpy).toHaveBeenCalledWith(
+      "/api/threads/thr%3A1/turns?cursor=cursor_1&limit=50&sortDirection=desc&itemsView=full",
+    );
+    fetchSpy.mockRestore();
+  });
+
   test("archives a thread through an encoded endpoint", async () => {
     const fetchSpy = spyOn(globalThis, "fetch").mockResolvedValue(
       new Response(

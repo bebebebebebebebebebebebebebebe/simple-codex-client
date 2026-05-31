@@ -439,6 +439,9 @@ bun run build
 - interrupt 後に SSE を読めない場合でも、cancelled message status を使って RunStatusBar と approval card の表示を中断状態へ補正します
 - Web UI の approval request は `ApprovalController` が pending 管理し、`/api/approvals/:approvalRequestId` の decision で解決します
 - `useRemoteThreadListRuntime` と `codexRemoteThreadListAdapter` は thread metadata の一覧、作成、読取、archive、unarchive を担当します
+- `CodexThreadHistoryProvider` は thread-scoped history adapter を注入し、保存済み thread の最新 50 turn を user text と assistant final answer として復元します
+- 古い turn が残っている場合は、チャット上部の「過去の履歴をさらに読み込む」から 50 turn ずつ prepend できます
+- Web session は `thread/turns/list` を使うため、Codex App Server の `experimentalApi` capability を有効化します
 - `frontend/to-assistant-parts.ts` は reducer 済み state を assistant-ui の `reasoning`、`tool-call`、`text` parts と message status に変換します
 - `item/completed` は tool item の確定状態として扱い、途中の output delta よりも最終的な `status`、`result`、`error`、`exitCode`、`durationMs` を優先します
 - `item/agentMessage/delta` の payload だけでは `commentary` / `final_answer` の判定が足りないため、`codex/codex-session.ts` で `item/started` 由来の phase を `itemId` ごとに追跡します
@@ -451,6 +454,7 @@ bun run build
 - Milestone 4: Composer cancel を backend の interrupt API と Codex App Server の `turn/interrupt` に接続しました。
 - Milestone 5: thread 一覧、読取、作成、resume、turn 履歴取得の REST API 基盤を追加しました。
 - Milestone 6: assistant-ui の `useRemoteThreadListRuntime` を Codex thread metadata と接続し、サイドバーで一覧、作成、切替、archive、追加読み込みを操作できるようにしました。
+- Milestone 7: thread-scoped history adapter を追加し、最新 50 turn の本文復元と古い履歴の段階読み込みに対応しました。
 
 ## 注意点
 
@@ -459,11 +463,11 @@ bun run build
 - `bun run webui` の Vite proxy は `/api` を `http://localhost:3000` に転送します。API server を別 port で起動する場合は `vite.config.ts` の proxy target も合わせて変更してください
 - `codex/types.ts` は sample client 用の最小型です。Codex App Server の完全な version-specific schema ではありません
 - Web UI の approval card と decision API は実装済みです。CLI entrypoint の approval request は安全側デフォルトとして `decline` されます
-- `GET /api/threads/:threadId/turns` で raw turn 履歴は取得できますが、assistant-ui message 本文への履歴復元は未対応です
-- `codexRemoteThreadListAdapter` は thread metadata だけを管理します。既存 thread を選択すると次の turn は同じ Codex thread に追加されますが、過去 message 本文は UI に復元されません
+- `codexRemoteThreadListAdapter` は thread metadata を管理し、`CodexThreadHistoryProvider` は本文履歴を管理します。既存 thread を選択すると最新 50 turn を復元し、古い履歴はチャット上部から追加取得できます
+- 保存済み履歴の復元対象は user text と assistant final answer です。commentary、reasoning、tool call/output、diff、approval result の復元は後続対応です
 - `codexWebSession` は単一ユーザー、単一 current thread 前提の singleton です。複数ユーザーで共有する本番構成には適していません
 - thread の完全削除は未対応です。Web UI は archive のみを正式操作として提供します
-- 次段階では `unstable_Provider` と thread-scoped history adapter、browser session ごとの session 分離、`thread/status/changed` の同期を検討してください
+- 次段階では保存済み tool / diff / approval 表示、browser session ごとの session 分離、`thread/status/changed` の同期を検討してください
 - 実 Codex が `reasoning.delta`、`plan.updated`、`diff.updated` を毎回 emit するとは限りません。emit されない場合でも final answer 表示は継続します
 - `.playwright-mcp` はローカルの手動 E2E 成果物置き場として `.gitignore` されています
 - 完全な型が必要な場合は、利用する Codex CLI の version で次を生成してください

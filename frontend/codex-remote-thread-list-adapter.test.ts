@@ -25,6 +25,10 @@ const readTextFromStream = async (stream: ReadableStream) => {
 };
 
 describe("Codex remote thread list adapter", () => {
+  test("injects the thread-scoped history provider", () => {
+    expect(codexRemoteThreadListAdapter.unstable_Provider).toBeDefined();
+  });
+
   test("list maps cursor to the thread API cursor param", async () => {
     const fetchSpy = spyOn(globalThis, "fetch").mockResolvedValue(
       new Response(

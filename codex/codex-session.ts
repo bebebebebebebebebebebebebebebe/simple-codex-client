@@ -194,6 +194,8 @@ export class CodexWebSession {
         title: "Simple Codex Client Web",
         version: "0.1.0",
       },
+      // thread/turns/list は experimentalApi capability を要求する。
+      capabilities: { experimentalApi: true },
     });
 
     setupConnectionLogging(connection);
