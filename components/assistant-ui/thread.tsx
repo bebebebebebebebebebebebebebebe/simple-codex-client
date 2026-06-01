@@ -22,6 +22,10 @@ import {
 } from "@/components/assistant-ui/tool-group";
 import { ToolFallback } from "@/components/assistant-ui/tool-fallback";
 import { TooltipIconButton } from "@/components/assistant-ui/tooltip-icon-button";
+import {
+  captureThreadHistoryScrollAnchor,
+  restoreThreadHistoryScrollAnchor,
+} from "@/components/assistant-ui/thread-history-scroll-anchor";
 import { Button } from "@/components/ui/button";
 import {
   CODEX_PART_LABELS,
@@ -62,7 +66,7 @@ import {
   RefreshCwIcon,
   SquareIcon,
 } from "lucide-react";
-import { useRef, type FC } from "react";
+import { useEffect, useRef, type FC } from "react";
 
 export const Thread: FC = () => {
   return (
@@ -109,25 +113,35 @@ const ThreadHistoryLoadMore: FC = () => {
   const { error, hasOlder, isLoadingOlder, loadOlder, retry } =
     useCodexThreadHistoryPagination();
   const isRunning = useAuiState((state) => state.thread.isRunning);
+  const remoteId = useAuiState((state) => state.threadListItem.remoteId);
   const buttonRef = useRef<HTMLButtonElement>(null);
+  const cleanupScrollAnchorRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    return () => {
+      cleanupScrollAnchorRef.current?.();
+      cleanupScrollAnchorRef.current = null;
+    };
+  }, [remoteId]);
 
   if (!hasOlder && !error) return null;
 
   const handleLoadOlder = async () => {
+    cleanupScrollAnchorRef.current?.();
+    cleanupScrollAnchorRef.current = null;
+
     const viewport = buttonRef.current?.closest<HTMLElement>(
       '[data-slot="aui_thread-viewport"]',
     );
-    const previousScrollHeight = viewport?.scrollHeight ?? 0;
-    const previousScrollTop = viewport?.scrollTop ?? 0;
+    const scrollAnchor = viewport
+      ? captureThreadHistoryScrollAnchor(viewport)
+      : null;
     const loaded = await (error ? retry() : loadOlder());
 
-    if (!loaded || !viewport) return;
+    if (!loaded || !scrollAnchor) return;
 
-    // prepend 後も読んでいた message が同じ位置に残るよう高さ差を補正する。
-    requestAnimationFrame(() => {
-      viewport.scrollTop =
-        previousScrollTop + viewport.scrollHeight - previousScrollHeight;
-    });
+    cleanupScrollAnchorRef.current =
+      restoreThreadHistoryScrollAnchor(scrollAnchor);
   };
 
   return (
