@@ -50,6 +50,130 @@ export type InitializeResponse = {
 };
 
 /**
+ * Codex App Server が返す ChatGPT plan type。
+ */
+export type CodexPlanType =
+  | "free"
+  | "go"
+  | "plus"
+  | "pro"
+  | "prolite"
+  | "team"
+  | "self_serve_business_usage_based"
+  | "business"
+  | "enterprise_cbp_usage_based"
+  | "enterprise"
+  | "edu"
+  | "unknown";
+
+/**
+ * Codex App Server が返す account 情報の sample client 用 subset。
+ */
+export type CodexAccount =
+  | (JsonObjectLike & {
+      type: "apiKey";
+    })
+  | (JsonObjectLike & {
+      type: "chatgpt";
+      email: string;
+      planType: CodexPlanType;
+    })
+  | (JsonObjectLike & {
+      type: "amazonBedrock";
+    });
+
+/**
+ * `account/read` request params の sample client 用 subset。
+ */
+export type AccountReadParams = JsonObjectLike & {
+  refreshToken?: boolean;
+};
+
+/**
+ * `account/read` response の sample client 用 subset。
+ */
+export type AccountReadResponse = JsonObjectLike & {
+  account: CodexAccount | null;
+  requiresOpenaiAuth: boolean;
+};
+
+/**
+ * `account/login/start` request params の sample client 用 subset。
+ */
+export type AccountLoginStartParams =
+  | (JsonObjectLike & {
+      type: "apiKey";
+      apiKey: string;
+    })
+  | (JsonObjectLike & {
+      type: "chatgpt";
+      codexStreamlinedLogin?: boolean;
+    })
+  | (JsonObjectLike & {
+      type: "chatgptDeviceCode";
+    })
+  | (JsonObjectLike & {
+      type: "chatgptAuthTokens";
+      accessToken: string;
+      chatgptAccountId: string;
+      chatgptPlanType?: string | null;
+    });
+
+/**
+ * `account/login/start` response の sample client 用 subset。
+ */
+export type AccountLoginStartResponse =
+  | (JsonObjectLike & {
+      type: "apiKey";
+    })
+  | (JsonObjectLike & {
+      type: "chatgpt";
+      loginId: string;
+      authUrl: string;
+    })
+  | (JsonObjectLike & {
+      type: "chatgptDeviceCode";
+      loginId: string;
+      verificationUrl: string;
+      userCode: string;
+    })
+  | (JsonObjectLike & {
+      type: "chatgptAuthTokens";
+    });
+
+/**
+ * ChatGPT browser flow の login start response。
+ */
+export type ChatGptLoginStartResponse = Extract<
+  AccountLoginStartResponse,
+  { type: "chatgpt" }
+>;
+
+/**
+ * `account/login/cancel` request params。
+ */
+export type AccountLoginCancelParams = JsonObjectLike & {
+  loginId: string;
+};
+
+/**
+ * `account/login/cancel` response status。
+ */
+export type AccountLoginCancelStatus = "canceled" | "notFound";
+
+/**
+ * `account/login/cancel` response。
+ */
+export type AccountLoginCancelResponse = JsonObjectLike & {
+  status: AccountLoginCancelStatus;
+};
+
+/**
+ * `account/logout` response。
+ */
+export type AccountLogoutResponse = JsonObjectLike;
+
+/**
  * `thread/start` request params の sample client 用 subset。
  *
  * 完全な型ではなく、主要 field と JSON extension field を許容する。

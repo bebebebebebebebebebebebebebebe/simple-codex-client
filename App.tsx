@@ -6,6 +6,7 @@ import {
 } from "@assistant-ui/react";
 import { Thread } from "@/components/assistant-ui/thread";
 import { Sidebar } from "@/components/chat/Sidebar";
+import { CodexAuthProvider } from "@/frontend/codex-auth-context";
 import { codexRemoteThreadListAdapter } from "@/frontend/codex-remote-thread-list-adapter";
 import { parseCodexSseChunk } from "@/frontend/codex-sse-parser";
 import { applyCodexUiEvent } from "@/frontend/codex-turn-reducer";
@@ -154,17 +155,19 @@ function ChatRoute() {
   const toggleSidebar = useCallback(() => setSidebarOpen((v) => !v), []);
 
   return (
-    <AssistantRuntimeProvider runtime={runtime}>
-      <main className="flex h-full min-h-0 min-w-0 flex-1 overflow-hidden">
-        <Sidebar isOpen={sidebarOpen} onToggle={toggleSidebar} />
-        <section
-          className="h-full min-h-0 min-w-0 flex-1 overflow-hidden rounded-lg border bg-background text-foreground shadow-sm"
-          aria-label="Assistant chat"
-        >
-          <Thread />
-        </section>
-      </main>
-    </AssistantRuntimeProvider>
+    <CodexAuthProvider>
+      <AssistantRuntimeProvider runtime={runtime}>
+        <main className="flex h-full min-h-0 min-w-0 flex-1 overflow-hidden">
+          <Sidebar isOpen={sidebarOpen} onToggle={toggleSidebar} />
+          <section
+            className="h-full min-h-0 min-w-0 flex-1 overflow-hidden rounded-lg border bg-background text-foreground shadow-sm"
+            aria-label="Assistant chat"
+          >
+            <Thread />
+          </section>
+        </main>
+      </AssistantRuntimeProvider>
+    </CodexAuthProvider>
   );
 }
 

@@ -4,6 +4,7 @@ import {
   UserMessageAttachments,
 } from "@/components/assistant-ui/attachment";
 import { ApprovalCard } from "@/components/codex-ui/approval-card";
+import { CodexAuthCard } from "@/components/codex-ui/auth-card";
 import { DiffSummaryCard } from "@/components/codex-ui/diff-summary-card";
 import { MarkdownText } from "@/components/assistant-ui/markdown-text";
 import { PlanCard } from "@/components/codex-ui/plan-card";
@@ -101,6 +102,7 @@ export const Thread: FC = () => {
 
           <ThreadPrimitive.ViewportFooter className="aui-thread-viewport-footer sticky bottom-0 mt-auto flex flex-col gap-4 overflow-visible rounded-t-(--composer-radius) bg-background pb-4 md:pb-6">
             <ThreadScrollToBottom />
+            <CodexAuthCard />
             <Composer />
           </ThreadPrimitive.ViewportFooter>
         </div>

@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { isCodexAuthRequiredError } from "./auth-error";
 import { CodexWebSession } from "./codex-session";
 import type { CodexUiEvent } from "./ui-events";
 
@@ -16,6 +17,10 @@ type TestSessionInternals = {
     listThreadTurns?: (params: unknown) => Promise<unknown>;
     archiveThread?: (params: unknown) => Promise<unknown>;
     unarchiveThread?: (params: unknown) => Promise<unknown>;
+    readAccount?: (params: unknown) => Promise<unknown>;
+    startChatGptLogin?: () => Promise<unknown>;
+    cancelAccountLogin?: (params: unknown) => Promise<unknown>;
+    logoutAccount?: () => Promise<unknown>;
     onNotification?: (method: string, listener: unknown) => () => void;
   } | null;
   started: boolean;
@@ -24,6 +29,10 @@ type TestSessionInternals = {
     threadId: string;
     turnId: string;
     interrupting: boolean;
+  } | null;
+  pendingChatGptLogin: {
+    loginId: string;
+    authUrl: string;
   } | null;
 };
 
@@ -400,5 +409,278 @@ describe("CodexWebSession interrupt handling", () => {
 
     expect(internals.activeTurn).toBeNull();
     expect(unsubscribers).toHaveLength(10);
+  });
+});
+
+describe("CodexWebSession auth handling", () => {
+  test("readAuthState sends the default and explicit refreshToken values", async () => {
+    const session = new CodexWebSession();
+    const calls: unknown[] = [];
+    const internals = internalsOf(session);
+
+    internals.started = true;
+    internals.client = {
+      readAccount: async (params) => {
+        calls.push(params);
+        return { account: null, requiresOpenaiAuth: false };
+      },
+    };
+
+    await expect(session.readAuthState()).resolves.toMatchObject({
+      status: "auth_not_required",
+    });
+    await expect(
+      session.readAuthState({ refreshToken: true }),
+    ).resolves.toMatchObject({
+      status: "auth_not_required",
+    });
+    expect(calls).toEqual([
+      { refreshToken: false },
+      { refreshToken: true },
+    ]);
+  });
+
+  test("startChatGptLogin reuses a pending browser login", async () => {
+    const session = new CodexWebSession();
+    let startCalls = 0;
+    const internals = internalsOf(session);
+
+    internals.started = true;
+    internals.client = {
+      startChatGptLogin: async () => {
+        startCalls += 1;
+        return {
+          type: "chatgpt",
+          loginId: "login_123",
+          authUrl: "https://chatgpt.com/auth",
+        };
+      },
+    };
+
+    const expected = {
+      status: "authenticating",
+      pendingLogin: {
+        loginId: "login_123",
+        authUrl: "https://chatgpt.com/auth",
+      },
+    };
+    await expect(session.startChatGptLogin()).resolves.toMatchObject(expected);
+    await expect(session.startChatGptLogin()).resolves.toMatchObject(expected);
+    expect(startCalls).toBe(1);
+  });
+
+  test("readAuthState converts account RPC failures to auth_failed", async () => {
+    const session = new CodexWebSession();
+    const internals = internalsOf(session);
+
+    internals.started = true;
+    internals.client = {
+      readAccount: async () => {
+        throw new Error("account read failed");
+      },
+    };
+
+    await expect(session.readAuthState()).resolves.toMatchObject({
+      status: "auth_failed",
+      error: "account read failed",
+    });
+  });
+
+  test("startChatGptLogin converts login RPC failures to auth_failed", async () => {
+    const session = new CodexWebSession();
+    const internals = internalsOf(session);
+
+    internals.started = true;
+    internals.client = {
+      startChatGptLogin: async () => {
+        throw new Error("login start failed");
+      },
+    };
+
+    await expect(session.startChatGptLogin()).resolves.toMatchObject({
+      status: "auth_failed",
+      error: "login start failed",
+    });
+  });
+
+  test("readAuthState reports and clears a pending browser login", async () => {
+    const session = new CodexWebSession();
+    const internals = internalsOf(session);
+    const responses = [
+      { account: null, requiresOpenaiAuth: true },
+      {
+        account: {
+          type: "chatgpt",
+          email: "user@example.com",
+          planType: "plus",
+        },
+        requiresOpenaiAuth: true,
+      },
+    ];
+
+    internals.started = true;
+    internals.pendingChatGptLogin = {
+      loginId: "login_123",
+      authUrl: "https://chatgpt.com/auth",
+    };
+    internals.client = {
+      readAccount: async () => responses.shift(),
+    };
+
+    await expect(session.readAuthState()).resolves.toMatchObject({
+      status: "authenticating",
+      pendingLogin: { loginId: "login_123" },
+    });
+    await expect(session.readAuthState()).resolves.toMatchObject({
+      status: "authenticated",
+    });
+    expect(internals.pendingChatGptLogin).toBeNull();
+  });
+
+  test("cancelChatGptLogin clears matching pending login and reads account state", async () => {
+    const session = new CodexWebSession();
+    const calls: unknown[] = [];
+    const internals = internalsOf(session);
+
+    internals.started = true;
+    internals.pendingChatGptLogin = {
+      loginId: "login_123",
+      authUrl: "https://chatgpt.com/auth",
+    };
+    internals.client = {
+      cancelAccountLogin: async (params) => {
+        calls.push(params);
+        return { status: "notFound" };
+      },
+      readAccount: async () => ({
+        account: null,
+        requiresOpenaiAuth: true,
+      }),
+    };
+
+    await expect(session.cancelChatGptLogin(" login_123 ")).resolves.toEqual({
+      status: "unauthenticated",
+      account: null,
+      requiresOpenaiAuth: true,
+      pendingLogin: null,
+    });
+    expect(calls).toEqual([{ loginId: "login_123" }]);
+    expect(internals.pendingChatGptLogin).toBeNull();
+  });
+
+  test("cancelChatGptLogin rejects an empty login id without an RPC call", async () => {
+    const session = new CodexWebSession();
+    const internals = internalsOf(session);
+    let cancelCalls = 0;
+
+    internals.started = true;
+    internals.client = {
+      cancelAccountLogin: async () => {
+        cancelCalls += 1;
+        return { status: "canceled" };
+      },
+    };
+
+    await expect(session.cancelChatGptLogin("  ")).resolves.toMatchObject({
+      status: "auth_failed",
+      error: "ChatGPT login ID is required to cancel login",
+    });
+    expect(cancelCalls).toBe(0);
+  });
+
+  test("logoutAccount clears pending login and reads account state", async () => {
+    const session = new CodexWebSession();
+    const internals = internalsOf(session);
+    let logoutCalls = 0;
+
+    internals.started = true;
+    internals.pendingChatGptLogin = {
+      loginId: "login_123",
+      authUrl: "https://chatgpt.com/auth",
+    };
+    internals.client = {
+      logoutAccount: async () => {
+        logoutCalls += 1;
+        return {};
+      },
+      readAccount: async () => ({
+        account: null,
+        requiresOpenaiAuth: true,
+      }),
+    };
+
+    await expect(session.logoutAccount()).resolves.toMatchObject({
+      status: "unauthenticated",
+    });
+    expect(logoutCalls).toBe(1);
+    expect(internals.pendingChatGptLogin).toBeNull();
+  });
+
+  test("logoutAccount rejects while a turn is active", async () => {
+    const session = new CodexWebSession();
+    const internals = internalsOf(session);
+
+    internals.activeTurn = {
+      threadId: "thr_123",
+      turnId: "turn_456",
+      interrupting: false,
+    };
+
+    await expect(session.logoutAccount()).rejects.toThrow(
+      "cannot log out while a turn is active",
+    );
+  });
+
+  test("stop clears pending browser login", async () => {
+    const session = new CodexWebSession();
+    const internals = internalsOf(session);
+
+    internals.pendingChatGptLogin = {
+      loginId: "login_123",
+      authUrl: "https://chatgpt.com/auth",
+    };
+
+    await session.stop();
+    expect(internals.pendingChatGptLogin).toBeNull();
+  });
+
+  test("assertCanStartTurn permits usable account states", async () => {
+    const session = new CodexWebSession();
+    const internals = internalsOf(session);
+    const responses = [
+      { account: { type: "apiKey" }, requiresOpenaiAuth: true },
+      { account: null, requiresOpenaiAuth: false },
+    ];
+
+    internals.started = true;
+    internals.client = {
+      readAccount: async () => responses.shift(),
+    };
+
+    await expect(session.assertCanStartTurn()).resolves.toBeUndefined();
+    await expect(session.assertCanStartTurn()).resolves.toBeUndefined();
+  });
+
+  test("assertCanStartTurn throws a state-aware auth error", async () => {
+    const session = new CodexWebSession();
+    const internals = internalsOf(session);
+
+    internals.started = true;
+    internals.client = {
+      readAccount: async () => ({
+        account: null,
+        requiresOpenaiAuth: true,
+      }),
+    };
+
+    try {
+      await session.assertCanStartTurn();
+      throw new Error("expected assertCanStartTurn to throw");
+    } catch (error) {
+      expect(isCodexAuthRequiredError(error)).toBe(true);
+      if (isCodexAuthRequiredError(error)) {
+        expect(error.authState.status).toBe("unauthenticated");
+      }
+    }
   });
 });

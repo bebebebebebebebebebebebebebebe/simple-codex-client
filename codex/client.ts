@@ -6,6 +6,14 @@ import {
   type RpcRequestHandler,
 } from "../rpc/types";
 import type {
+  AccountLoginCancelParams,
+  AccountLoginCancelResponse,
+  AccountLoginStartParams,
+  AccountLoginStartResponse,
+  AccountLogoutResponse,
+  AccountReadParams,
+  AccountReadResponse,
+  ChatGptLoginStartResponse,
   ClientInfo,
   InitializeCapabilities,
   InitializeParams,
@@ -121,6 +129,80 @@ export class CodexAppServerClient {
    */
   async notify(method: string, params?: JsonValue): Promise<void> {
     await this.connection.notify(method, params);
+  }
+
+  /**
+   * `account/read` request を送る typed wrapper。
+   *
+   * @param params - token refresh 有無などの account read params。
+   * @returns 現在の account 情報と OpenAI 認証要否。
+   * @throws JSON-RPC request が失敗した場合。
+   */
+  async readAccount(
+    params: AccountReadParams = { refreshToken: false },
+  ): Promise<AccountReadResponse> {
+    return this.connection.request<AccountReadResponse>(
+      "account/read",
+      asJsonValue(params),
+    );
+  }
+
+  /**
+   * `account/login/start` request を送る typed wrapper。
+   *
+   * @param params - login type ごとの開始 params。
+   * @returns login 開始結果。
+   * @throws JSON-RPC request が失敗した場合。
+   */
+  async startAccountLogin(
+    params: AccountLoginStartParams,
+  ): Promise<AccountLoginStartResponse> {
+    return this.connection.request<AccountLoginStartResponse>(
+      "account/login/start",
+      asJsonValue(params),
+    );
+  }
+
+  /**
+   * ChatGPT browser flow の `account/login/start` を開始する。
+   *
+   * @returns ChatGPT login の login ID と認証 URL。
+   * @throws JSON-RPC request が失敗した場合、または response type が不正な場合。
+   */
+  async startChatGptLogin(): Promise<ChatGptLoginStartResponse> {
+    const result = await this.startAccountLogin({ type: "chatgpt" });
+
+    if (result.type !== "chatgpt") {
+      throw new Error(`unexpected account/login/start result: ${result.type}`);
+    }
+
+    return result;
+  }
+
+  /**
+   * pending 中の managed ChatGPT login をキャンセルする。
+   *
+   * @param params - キャンセル対象の login ID。
+   * @returns Codex App Server の cancel result。
+   * @throws JSON-RPC request が失敗した場合。
+   */
+  async cancelAccountLogin(
+    params: AccountLoginCancelParams,
+  ): Promise<AccountLoginCancelResponse> {
+    return this.connection.request<AccountLoginCancelResponse>(
+      "account/login/cancel",
+      asJsonValue(params),
+    );
+  }
+
+  /**
+   * Codex App Server の account からログアウトする。
+   *
+   * @returns Codex App Server の空 object result。
+   * @throws JSON-RPC request が失敗した場合。
+   */
+  async logoutAccount(): Promise<AccountLogoutResponse> {
+    return this.connection.request<AccountLogoutResponse>("account/logout");
   }
 
   /**

@@ -23,6 +23,15 @@ import {
   registerWebApprovalRequestHandlers,
   type ApprovalEventSink,
 } from "./web-approval-handlers";
+import { CodexAuthRequiredError } from "./auth-error";
+import {
+  canStartCodexTurn,
+  normalizeAccountReadResponse,
+  toAuthFailedState,
+  toAuthenticatingAuthState,
+  type CodexAuthState,
+  type PendingChatGptLogin,
+} from "./auth-state";
 import { JsonRpcConnection } from "../rpc/connection";
 import { ProcessJsonlTransport } from "../transports/process-jsonl-transport";
 import type { JsonValue } from "../rpc/types";
@@ -165,6 +174,7 @@ export class CodexWebSession {
   private started = false;
   private threadId: string | null = null;
   private activeTurn: ActiveTurn | null = null;
+  private pendingChatGptLogin: PendingChatGptLogin | null = null;
   private activeApprovalSink: ApprovalEventSink | null = null;
   private readonly approvalController = new ApprovalController();
 
@@ -226,9 +236,134 @@ export class CodexWebSession {
     return this.threadId;
   }
 
-  private assertNoActiveTurn(): void {
+  /**
+   * Codex App Server の account 状態を読み、session 用の認証状態へ正規化する。
+   *
+   * browser login が進行中のまま account が未認証なら、保持中の login 情報を返す。
+   * account が利用可能、または認証不要になった場合は保持中の login 情報を破棄する。
+   *
+   * @param options - token refresh を要求するかどうか。
+   * @returns 正規化済みの認証状態。RPC 障害は `auth_failed` として返す。
+   */
+  async readAuthState(
+    options: { refreshToken?: boolean } = {},
+  ): Promise<CodexAuthState> {
+    try {
+      await this.start();
+      const state = normalizeAccountReadResponse(
+        await this.getInitializedClient().readAccount({
+          refreshToken: options.refreshToken ?? false,
+        }),
+      );
+
+      if (
+        state.status === "authenticated" ||
+        state.status === "auth_not_required"
+      ) {
+        this.pendingChatGptLogin = null;
+      }
+
+      if (state.status === "unauthenticated" && this.pendingChatGptLogin) {
+        return toAuthenticatingAuthState(this.pendingChatGptLogin);
+      }
+
+      return state;
+    } catch (error) {
+      return toAuthFailedState(error);
+    }
+  }
+
+  /**
+   * ChatGPT browser login を開始し、ブラウザー遷移に必要な情報を返す。
+   *
+   * session 内ですでに login が進行中なら同じ情報を再利用し、重複 flow を作らない。
+   *
+   * @returns login 進行中の認証状態。RPC 障害は `auth_failed` として返す。
+   */
+  async startChatGptLogin(): Promise<CodexAuthState> {
+    if (this.pendingChatGptLogin) {
+      return toAuthenticatingAuthState(this.pendingChatGptLogin);
+    }
+
+    try {
+      await this.start();
+      const login = await this.getInitializedClient().startChatGptLogin();
+      this.pendingChatGptLogin = {
+        loginId: login.loginId,
+        authUrl: login.authUrl,
+      };
+      return toAuthenticatingAuthState(this.pendingChatGptLogin);
+    } catch (error) {
+      return toAuthFailedState(error, "Failed to start ChatGPT login");
+    }
+  }
+
+  /**
+   * 進行中の ChatGPT browser login を取り消し、最新の account 状態を返す。
+   *
+   * @param loginId - 取り消す browser login ID。
+   * @returns cancel 後に再取得した認証状態。RPC 障害は `auth_failed` として返す。
+   */
+  async cancelChatGptLogin(loginId: string): Promise<CodexAuthState> {
+    const normalizedLoginId = loginId.trim();
+    if (!normalizedLoginId) {
+      return toAuthFailedState(
+        null,
+        "ChatGPT login ID is required to cancel login",
+      );
+    }
+
+    try {
+      await this.start();
+      await this.getInitializedClient().cancelAccountLogin({
+        loginId: normalizedLoginId,
+      });
+      if (this.pendingChatGptLogin?.loginId === normalizedLoginId) {
+        this.pendingChatGptLogin = null;
+      }
+      return this.readAuthState();
+    } catch (error) {
+      return toAuthFailedState(error, "Failed to cancel ChatGPT login");
+    }
+  }
+
+  /**
+   * Codex account から logout し、最新の account 状態を返す。
+   *
+   * @returns logout 後に再取得した認証状態。RPC 障害は `auth_failed` として返す。
+   * @throws turn 実行中に logout を要求した場合。
+   */
+  async logoutAccount(): Promise<CodexAuthState> {
+    this.assertNoActiveTurn("cannot log out while a turn is active");
+
+    try {
+      await this.start();
+      await this.getInitializedClient().logoutAccount();
+      this.pendingChatGptLogin = null;
+      return this.readAuthState();
+    } catch (error) {
+      return toAuthFailedState(error, "Failed to log out Codex account");
+    }
+  }
+
+  /**
+   * 現在の account 状態で turn を開始できることを確認する。
+   *
+   * @returns turn 開始が許可される場合に解決する Promise。
+   * @throws 認証状態が turn 開始を許可しない場合に `CodexAuthRequiredError` を送出する。
+   */
+  async assertCanStartTurn(): Promise<void> {
+    const authState = await this.readAuthState();
+    if (!canStartCodexTurn(authState)) {
+      throw new CodexAuthRequiredError(authState);
+    }
+  }
+
+  private assertNoActiveTurn(
+    message = "cannot switch thread while a turn is active",
+  ): void {
     if (this.activeTurn) {
-      throw new Error("cannot switch thread while a turn is active");
+      throw new Error(message);
     }
   }
 
@@ -655,6 +790,7 @@ export class CodexWebSession {
     this.started = false;
     this.threadId = null;
     this.activeTurn = null;
+    this.pendingChatGptLogin = null;
   }
 
   /**
