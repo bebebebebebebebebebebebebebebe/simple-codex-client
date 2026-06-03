@@ -5,6 +5,13 @@ import {
   buildThreadListParams,
   buildThreadTurnsListParams,
 } from "./server/thread-query-params";
+import {
+  authApiErrorResponse,
+  authLogoutApiErrorResponse,
+  authStateResponse,
+  parseAuthRefreshToken,
+  parseChatGptLoginId,
+} from "./server/auth-api";
 
 const requestedPort = Number(Bun.env.PORT ?? 3000);
 
@@ -64,6 +71,63 @@ function startServer(port: number) {
       "/api/health": {
         GET: () => {
           return jsonResponse({ ok: true });
+        },
+      },
+
+      "/api/auth/status": {
+        GET: async (request) => {
+          const url = new URL(request.url);
+
+          try {
+            return authStateResponse(
+              await codexWebSession.readAuthState({
+                refreshToken: parseAuthRefreshToken(url.searchParams),
+              }),
+            );
+          } catch (error) {
+            return authApiErrorResponse(error);
+          }
+        },
+      },
+
+      "/api/auth/login/chatgpt": {
+        POST: async () => {
+          try {
+            return authStateResponse(
+              await codexWebSession.startChatGptLogin(),
+            );
+          } catch (error) {
+            return authApiErrorResponse(error);
+          }
+        },
+      },
+
+      "/api/auth/login/cancel": {
+        POST: async (request) => {
+          const loginId = parseChatGptLoginId(
+            await request.json().catch(() => null),
+          );
+          if (!loginId) {
+            return authApiErrorResponse("loginId is required", 400);
+          }
+
+          try {
+            return authStateResponse(
+              await codexWebSession.cancelChatGptLogin(loginId),
+            );
+          } catch (error) {
+            return authApiErrorResponse(error);
+          }
+        },
+      },
+
+      "/api/auth/logout": {
+        POST: async () => {
+          try {
+            return authStateResponse(await codexWebSession.logoutAccount());
+          } catch (error) {
+            return authLogoutApiErrorResponse(error);
+          }
         },
       },
 
