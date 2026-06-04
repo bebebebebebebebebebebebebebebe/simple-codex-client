@@ -38,6 +38,12 @@ import {
   resolveRunStatusForMessage,
 } from "@/frontend/message-cancel-overrides";
 import type { RunStatusViewModel } from "@/frontend/derive-run-status";
+import { useCodexAuth } from "@/frontend/codex-auth-context";
+import {
+  getCodexComposerBlockedReason,
+  getCodexComposerPlaceholder,
+  isCodexComposerSubmittable,
+} from "@/frontend/codex-auth-view-state";
 import { useCodexThreadHistoryPagination } from "@/frontend/codex-thread-history-adapter";
 import type { ApprovalState } from "@/frontend/codex-turn-state";
 import { cn } from "@/lib/utils";
@@ -227,12 +233,22 @@ const ThreadSuggestions: FC = () => {
 };
 
 const ThreadSuggestionItem: FC = () => {
+  const { authState, pendingAction } = useCodexAuth();
+  const canSubmit = isCodexComposerSubmittable(authState, pendingAction);
+  const blockedReason = getCodexComposerBlockedReason(
+    authState,
+    pendingAction,
+  );
+
   return (
     <div className="aui-thread-welcome-suggestion-display fade-in slide-in-from-bottom-2 @md:nth-[n+3]:block nth-[n+3]:hidden animate-in fill-mode-both duration-200">
       <SuggestionPrimitive.Trigger send asChild>
         <Button
           variant="ghost"
-          className="aui-thread-welcome-suggestion h-auto w-full @md:flex-col flex-wrap items-start justify-start gap-1 rounded-3xl border bg-background px-4 py-3 text-start text-sm transition-colors hover:bg-muted"
+          disabled={!canSubmit}
+          title={!canSubmit ? blockedReason ?? "送信できません" : undefined}
+          aria-disabled={!canSubmit}
+          className="aui-thread-welcome-suggestion h-auto w-full @md:flex-col flex-wrap items-start justify-start gap-1 rounded-3xl border bg-background px-4 py-3 text-start text-sm transition-colors hover:bg-muted disabled:cursor-not-allowed disabled:opacity-60"
         >
           <SuggestionPrimitive.Title className="aui-thread-welcome-suggestion-text-1 font-medium" />
           <SuggestionPrimitive.Description className="aui-thread-welcome-suggestion-text-2 text-muted-foreground empty:hidden" />
@@ -243,42 +259,78 @@ const ThreadSuggestionItem: FC = () => {
 };
 
 const Composer: FC = () => {
+  const { authState, pendingAction } = useCodexAuth();
+  const canSubmit = isCodexComposerSubmittable(authState, pendingAction);
+  const blockedReason = getCodexComposerBlockedReason(
+    authState,
+    pendingAction,
+  );
+  const placeholder = getCodexComposerPlaceholder(authState, pendingAction);
+  const blockedReasonId = "codex-composer-blocked-reason";
+
   return (
-    <ComposerPrimitive.Root className="aui-composer-root relative flex w-full flex-col">
+    <ComposerPrimitive.Root
+      className="aui-composer-root relative flex w-full flex-col"
+      aria-disabled={!canSubmit}
+      data-codex-auth-blocked={!canSubmit}
+      onSubmit={(event) => {
+        if (!canSubmit) {
+          event.preventDefault();
+        }
+      }}
+    >
       <ComposerPrimitive.AttachmentDropzone asChild>
         <div
           data-slot="aui_composer-shell"
-          className="flex w-full flex-col gap-2 rounded-(--composer-radius) border bg-background p-(--composer-padding) transition-shadow focus-within:border-ring/75 focus-within:ring-2 focus-within:ring-ring/20 data-[dragging=true]:border-ring data-[dragging=true]:border-dashed data-[dragging=true]:bg-accent/50"
+          className={cn(
+            "flex w-full flex-col gap-2 rounded-(--composer-radius) border bg-background p-(--composer-padding) transition-shadow focus-within:border-ring/75 focus-within:ring-2 focus-within:ring-ring/20 data-[dragging=true]:border-ring data-[dragging=true]:border-dashed data-[dragging=true]:bg-accent/50",
+            !canSubmit && "opacity-70",
+          )}
         >
           <ComposerAttachments />
           <ComposerPrimitive.Input
-            placeholder="Send a message..."
-            className="aui-composer-input max-h-32 min-h-10 w-full resize-none bg-transparent px-1.75 py-1 text-sm outline-none placeholder:text-muted-foreground/80"
+            placeholder={placeholder}
+            disabled={!canSubmit}
+            submitMode={canSubmit ? "enter" : "none"}
+            className="aui-composer-input max-h-32 min-h-10 w-full resize-none bg-transparent px-1.75 py-1 text-sm outline-none placeholder:text-muted-foreground/80 disabled:cursor-not-allowed"
             rows={1}
-            autoFocus
+            autoFocus={canSubmit}
             aria-label="Message input"
+            aria-describedby={!canSubmit ? blockedReasonId : undefined}
           />
-          <ComposerAction />
+          {!canSubmit && blockedReason && (
+            <span
+              id={blockedReasonId}
+              className="sr-only"
+            >
+              {blockedReason}
+            </span>
+          )}
+          <ComposerAction canSubmit={canSubmit} blockedReason={blockedReason} />
         </div>
       </ComposerPrimitive.AttachmentDropzone>
     </ComposerPrimitive.Root>
   );
 };
 
-const ComposerAction: FC = () => {
+const ComposerAction: FC<{
+  canSubmit: boolean;
+  blockedReason: string | null;
+}> = ({ canSubmit, blockedReason }) => {
   return (
     <div className="aui-composer-action-wrapper relative flex items-center justify-between">
       <ComposerAddAttachment />
       <AuiIf condition={(s) => !s.thread.isRunning}>
         <ComposerPrimitive.Send asChild>
           <TooltipIconButton
-            tooltip="送信"
+            tooltip={canSubmit ? "送信" : blockedReason ?? "送信できません"}
             side="bottom"
             type="button"
             variant="default"
             size="icon"
-            className="aui-composer-send size-8 rounded-full"
-            aria-label="送信"
+            disabled={!canSubmit}
+            className="aui-composer-send size-8 rounded-full disabled:cursor-not-allowed"
+            aria-label={canSubmit ? "送信" : blockedReason ?? "送信できません"}
           >
             <ArrowUpIcon className="aui-composer-send-icon size-4" />
           </TooltipIconButton>

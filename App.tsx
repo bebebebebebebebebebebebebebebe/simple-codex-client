@@ -6,7 +6,12 @@ import {
 } from "@assistant-ui/react";
 import { Thread } from "@/components/assistant-ui/thread";
 import { Sidebar } from "@/components/chat/Sidebar";
-import { CodexAuthProvider } from "@/frontend/codex-auth-context";
+import { CodexAuthProvider, useCodexAuth } from "@/frontend/codex-auth-context";
+import {
+  isCodexComposerSubmittable,
+  type CodexAuthPendingAction,
+  type CodexAuthViewState,
+} from "@/frontend/codex-auth-view-state";
 import { codexRemoteThreadListAdapter } from "@/frontend/codex-remote-thread-list-adapter";
 import { parseCodexSseChunk } from "@/frontend/codex-sse-parser";
 import { applyCodexUiEvent } from "@/frontend/codex-turn-reducer";
@@ -21,7 +26,7 @@ import {
   createRoute,
   createRouter,
 } from "@tanstack/react-router";
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 const demoModel: ChatModelAdapter = {
   async *run({ messages, abortSignal }) {
@@ -40,113 +45,180 @@ const demoModel: ChatModelAdapter = {
   },
 };
 
-const codexModel: ChatModelAdapter = {
-  async *run({ messages, abortSignal, unstable_threadId }) {
-    const lastMessage = messages.at(-1);
-    const textPart = lastMessage?.content.find((part) => part.type === "text");
-    const input = textPart?.type === "text" ? textPart.text : "";
+type CreateCodexModelOptions = {
+  getAuthState: () => CodexAuthViewState;
+  getPendingAction: () => CodexAuthPendingAction;
+  refreshAuthState: (options?: { refreshToken?: boolean }) => Promise<void>;
+};
 
-    if (!input) {
-      yield {
-        content: [{ type: "text", text: "入力が空です。" }],
-      };
-      return;
-    }
+/**
+ * Codex 実行前に frontend の認証状態を確認する model adapter を作る。
+ *
+ * @param options - Context 由来の認証状態 getter と再確認 callback。
+ * @returns assistant-ui の local runtime へ渡す Codex model adapter。
+ */
+function createCodexModel(options: CreateCodexModelOptions): ChatModelAdapter {
+  return {
+    async *run({ messages, abortSignal, unstable_threadId }) {
+      if (
+        !isCodexComposerSubmittable(
+          options.getAuthState(),
+          options.getPendingAction(),
+        )
+      ) {
+        void options
+          .refreshAuthState({ refreshToken: true })
+          .catch(() => undefined);
+        return;
+      }
 
-    let buffer = "";
-    let state = createInitialCodexTurnState();
+      const lastMessage = messages.at(-1);
+      const textPart = lastMessage?.content.find(
+        (part) => part.type === "text",
+      );
+      const input = textPart?.type === "text" ? textPart.text : "";
 
-    const onAbort = () => {
-      void interruptCurrentTurn().catch(() => undefined);
-    };
-
-    abortSignal.addEventListener("abort", onAbort, { once: true });
-
-    try {
-      const response = await fetch("/api/chat", {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-        },
-        body: JSON.stringify({
-          message: input,
-          threadId: unstable_threadId ?? null,
-        }),
-        signal: abortSignal,
-      });
-
-      if (!response.ok || !response.body) {
+      if (!input) {
         yield {
-          content: [
-            {
-              type: "text",
-              text: `Codex API request failed: ${response.status}`,
-            },
-          ],
+          content: [{ type: "text", text: "入力が空です。" }],
         };
         return;
       }
 
-      const reader = response.body.getReader();
-      const decoder = new TextDecoder();
+      let buffer = "";
+      let state = createInitialCodexTurnState();
 
-      while (true) {
+      const onAbort = () => {
+        void interruptCurrentTurn().catch(() => undefined);
+      };
+
+      abortSignal.addEventListener("abort", onAbort, { once: true });
+
+      try {
+        const response = await fetch("/api/chat", {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+          },
+          body: JSON.stringify({
+            message: input,
+            threadId: unstable_threadId ?? null,
+          }),
+          signal: abortSignal,
+        });
+
+        if (!response.ok || !response.body) {
+          if (response.status === 401 || response.status === 409) {
+            void options
+              .refreshAuthState({ refreshToken: true })
+              .catch(() => undefined);
+            return;
+          }
+
+          yield {
+            content: [
+              {
+                type: "text",
+                text: `Codex API request failed: ${response.status}`,
+              },
+            ],
+          };
+          return;
+        }
+
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder();
+
+        while (true) {
+          if (abortSignal.aborted) {
+            state = markCodexTurnInterrupted(state);
+            yield toAssistantRunResult(state);
+            return;
+          }
+
+          const { value, done } = await reader.read();
+          if (done) {
+            if (buffer) {
+              const parsed = parseCodexSseChunk(buffer, "\n\n");
+              buffer = parsed.buffer;
+
+              for (const payload of parsed.events) {
+                state = applyCodexUiEvent(state, payload);
+                yield toAssistantRunResult(state);
+
+                if (
+                  payload.type === "turn.completed" ||
+                  payload.type === "error"
+                ) {
+                  return;
+                }
+              }
+            }
+            break;
+          }
+
+          const parsed = parseCodexSseChunk(
+            buffer,
+            decoder.decode(value, { stream: true }),
+          );
+          buffer = parsed.buffer;
+
+          for (const payload of parsed.events) {
+            state = applyCodexUiEvent(state, payload);
+            yield toAssistantRunResult(state);
+
+            if (
+              payload.type === "turn.completed" ||
+              payload.type === "error"
+            ) {
+              return;
+            }
+          }
+        }
+      } catch (error) {
         if (abortSignal.aborted) {
           state = markCodexTurnInterrupted(state);
           yield toAssistantRunResult(state);
           return;
         }
-
-        const { value, done } = await reader.read();
-        if (done) {
-          if (buffer) {
-            const parsed = parseCodexSseChunk(buffer, "\n\n");
-            buffer = parsed.buffer;
-
-            for (const payload of parsed.events) {
-              state = applyCodexUiEvent(state, payload);
-              yield toAssistantRunResult(state);
-
-              if (
-                payload.type === "turn.completed" ||
-                payload.type === "error"
-              ) {
-                return;
-              }
-            }
-          }
-          break;
-        }
-
-        const parsed = parseCodexSseChunk(
-          buffer,
-          decoder.decode(value, { stream: true }),
-        );
-        buffer = parsed.buffer;
-
-        for (const payload of parsed.events) {
-          state = applyCodexUiEvent(state, payload);
-          yield toAssistantRunResult(state);
-
-          if (payload.type === "turn.completed" || payload.type === "error") {
-            return;
-          }
-        }
+        throw error;
+      } finally {
+        abortSignal.removeEventListener("abort", onAbort);
       }
-    } catch (error) {
-      if (abortSignal.aborted) {
-        state = markCodexTurnInterrupted(state);
-        yield toAssistantRunResult(state);
-        return;
-      }
-      throw error;
-    } finally {
-      abortSignal.removeEventListener("abort", onAbort);
-    }
-  },
-};
+    },
+  };
+}
 
 function ChatRoute() {
+  return (
+    <CodexAuthProvider>
+      <CodexChatRouteContent />
+    </CodexAuthProvider>
+  );
+}
+
+function CodexChatRouteContent() {
+  const { authState, pendingAction, refreshAuthState } = useCodexAuth();
+  const authStateRef = useRef<CodexAuthViewState>(authState);
+  const pendingActionRef = useRef<CodexAuthPendingAction>(pendingAction);
+
+  useEffect(() => {
+    authStateRef.current = authState;
+  }, [authState]);
+
+  useEffect(() => {
+    pendingActionRef.current = pendingAction;
+  }, [pendingAction]);
+
+  const codexModel = useMemo(
+    () =>
+      createCodexModel({
+        getAuthState: () => authStateRef.current,
+        getPendingAction: () => pendingActionRef.current,
+        refreshAuthState,
+      }),
+    [refreshAuthState],
+  );
   const runtime = useRemoteThreadListRuntime({
     runtimeHook: () => useLocalRuntime(codexModel),
     adapter: codexRemoteThreadListAdapter,
@@ -155,19 +227,17 @@ function ChatRoute() {
   const toggleSidebar = useCallback(() => setSidebarOpen((v) => !v), []);
 
   return (
-    <CodexAuthProvider>
-      <AssistantRuntimeProvider runtime={runtime}>
-        <main className="flex h-full min-h-0 min-w-0 flex-1 overflow-hidden">
-          <Sidebar isOpen={sidebarOpen} onToggle={toggleSidebar} />
-          <section
-            className="h-full min-h-0 min-w-0 flex-1 overflow-hidden rounded-lg border bg-background text-foreground shadow-sm"
-            aria-label="Assistant chat"
-          >
-            <Thread />
-          </section>
-        </main>
-      </AssistantRuntimeProvider>
-    </CodexAuthProvider>
+    <AssistantRuntimeProvider runtime={runtime}>
+      <main className="flex h-full min-h-0 min-w-0 flex-1 overflow-hidden">
+        <Sidebar isOpen={sidebarOpen} onToggle={toggleSidebar} />
+        <section
+          className="h-full min-h-0 min-w-0 flex-1 overflow-hidden rounded-lg border bg-background text-foreground shadow-sm"
+          aria-label="Assistant chat"
+        >
+          <Thread />
+        </section>
+      </main>
+    </AssistantRuntimeProvider>
   );
 }
 
