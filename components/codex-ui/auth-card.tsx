@@ -80,7 +80,7 @@ export function CodexAuthCard() {
       <AuthCardFrame title="ChatGPTログインを待機中です" busy={isPending}>
         <p className="text-sm text-muted-foreground">
           開いたブラウザ画面でログインを完了してください。
-          完了後、この画面で認証状態を再確認できます。
+          完了後、この画面に自動反映されます。反映されない場合は手動で再確認できます。
         </p>
         <div className="mt-4 flex flex-wrap gap-2">
           <Button asChild>
@@ -121,12 +121,40 @@ export function CodexAuthCard() {
       tone="danger"
       busy={isPending}
     >
-      <p className="text-sm text-muted-foreground">{authState.error}</p>
+      <p className="text-sm text-muted-foreground">
+        Codex App Server の認証状態確認に失敗しました。backend が起動していることと
+        <code className="mx-1 rounded bg-muted px-1 py-0.5 text-xs">
+          /api/auth/status
+        </code>
+        の応答を確認してください。
+      </p>
+      <p className="mt-2 text-sm text-muted-foreground">
+        詳細: {authState.error}
+      </p>
+      <p className="mt-2 text-xs text-muted-foreground">
+        Vite UI だけを起動している場合は、別 terminal で
+        <code className="mx-1 rounded bg-muted px-1 py-0.5">
+          PORT=3000 bun run server
+        </code>
+        も起動してください。
+      </p>
       <div className="mt-4 flex flex-wrap gap-2">
+        {authState.pendingLogin && (
+          <Button asChild>
+            <a
+              href={authState.pendingLogin.authUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              <ExternalLinkIcon className="size-4" />
+              ログイン画面をもう一度開く
+            </a>
+          </Button>
+        )}
         <Button
           type="button"
           disabled={isPending}
-          onClick={() => void refreshAuthState()}
+          onClick={() => void refreshAuthState({ refreshToken: true })}
         >
           <RefreshCwIcon className="size-4" />
           再試行
